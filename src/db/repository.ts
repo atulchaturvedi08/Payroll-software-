@@ -3,6 +3,7 @@ import { eq, desc, inArray } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   clients,
+  clientWorkspaces,
   kycDocuments,
   opsClientMappings,
   opsMembers,
@@ -423,4 +424,213 @@ export async function upsertUserRecord(params: {
     console.error('Database user upsert failed:', error);
     throw new Error('Database query failed. Please try again later.', { cause: error });
   }
+}
+
+export const SERVER_DEFAULT_PAYROLL_HEADERS = {
+  basic: 'Basic Wages',
+  da: 'DA',
+  hra: 'HRA',
+  conveyance: 'Conveyance',
+  otherAllowance: 'Other Allowance',
+  overtime: 'Overtime',
+  incentive: 'Incentive',
+  arrear: 'Arrear',
+  pf: 'PF (EE)',
+  esic: 'ESIC (EE)',
+  lwf: 'LWF (EE)',
+  advance: 'Advance',
+  fine: 'Fine',
+  damageLoss: 'Damage / Loss',
+  tds: 'TDS',
+  otherDeduction: 'Other Ded.',
+  customColumns: [],
+};
+
+export function buildBlankWorkspaceForClient(c: {
+  companyName: string;
+  contactName: string;
+  email: string;
+  mobile: string;
+  city: string;
+  state: string;
+  address: string;
+  gstNumber: string;
+  panNumber: string;
+}) {
+  const now = new Date();
+  const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const stateCode = c.gstNumber && c.gstNumber.length >= 2 ? c.gstNumber.slice(0, 2) : '06';
+  const shortPrefix = c.companyName
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 3)
+    .toUpperCase() || 'INV';
+
+  return {
+    version: 1,
+    selectedMonth: defaultMonth,
+    selectedPrincipalPartyId: '',
+    selectedClientId: '',
+    company: {
+      name: c.companyName,
+      tradeName: c.companyName,
+      address: c.address || '',
+      city: c.city || 'Gurugram',
+      state: c.state || 'Haryana',
+      stateCode,
+      pincode: '',
+      phone: c.mobile || '',
+      email: c.email || '',
+      gstin: c.gstNumber || '',
+      pan: c.panNumber || '',
+      cin: '',
+      pfCode: '',
+      esicCode: '',
+      lwfRegNo: '',
+      clraLicenseNo: '',
+      clraValidTill: '',
+      bankName: '',
+      bankAccount: '',
+      ifsc: '',
+      bankBranch: '',
+      signatoryName: c.contactName || '',
+      signatoryDesignation: 'Authorized Signatory',
+      lwfCapYear: '2026',
+      pfWageCeiling: 15000,
+      esicWageCeiling: 21000,
+      workingHoursPerDay: 8,
+      minWagesMonthly: {
+        Unskilled: 11260,
+        'Semi-Skilled': 12390,
+        Skilled: 13630,
+        'Highly Skilled': 15120,
+        Supervisory: 18500,
+      },
+    },
+    payrollHeaders: { ...SERVER_DEFAULT_PAYROLL_HEADERS, customColumns: [] },
+    principalParties: [],
+    clients: [],
+    employees: [],
+    attendanceByMonth: {},
+    challanMetaByMonth: {},
+    invoiceSettings: {
+      invoiceNo: `${shortPrefix}/2026-27/001`,
+      invoiceDate: now.toISOString().slice(0, 10),
+      placeOfSupply: `${c.state || 'Haryana'} (${stateCode})`,
+      gstType: 'CGST_SGST',
+      gstRate: 18,
+      serviceChargePercent: 7.5,
+      includeReimbursablePf: true,
+      includeReimbursableEsic: true,
+      includeReimbursableLwf: true,
+      includeBonusProvision: true,
+      includeGratuityProvision: false,
+      includeServiceChargeOnStatutory: false,
+      notes: 'Payment due within 15 days of invoice date.',
+    },
+  };
+}
+
+export function validateWorkspacePayload(payload: unknown): {
+  ok: boolean;
+  error?: string;
+} {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return { ok: false, error: 'Invalid workspace payload.' };
+  }
+  const obj = payload as Record<string, unknown>;
+  if (!obj['company'] || typeof obj['company'] !== 'object' || Array.isArray(obj['company'])) {
+    return { ok: false, error: 'Workspace company profile is missing.' };
+  }
+  if (!Array.isArray(obj['principalParties'])) {
+    return { ok: false, error: 'Workspace principalParties must be an array.' };
+  }
+  if (!Array.isArray(obj['clients'])) {
+    return { ok: false, error: 'Workspace factories/sites must be an array.' };
+  }
+  if (!Array.isArray(obj['employees'])) {
+    return { ok: false, error: 'Workspace employees must be an array.' };
+  }
+
+  // Enforce unique PAN across Principal Parties inside this client's isolated workspace
+  const seenPans = new Map<string, string>();
+  for (const rawParty of obj['principalParties'] as unknown[]) {
+    if (!rawParty || typeof rawParty !== 'object') continue;
+    const p = rawParty as Record<string, unknown>;
+    const pan = String(p['pan'] ?? '').trim().toUpperCase();
+    const name = String(p['name'] ?? 'Principal Party').trim();
+    if (pan) {
+      if (seenPans.has(pan)) {
+        return {
+          ok: false,
+          error: `Duplicate PAN ${pan} found for "${seenPans.get(pan)}" and "${name}". Multiple Principal Parties cannot share the same PAN.`,
+        };
+      }
+      seenPans.set(pan, name);
+    }
+  }
+
+  return { ok: true };
+}
+
+export async function getClientWorkspaceRecord(clientId: string) {
+  const [clientRow] = await db
+    .select()
+    .from(clients)
+    .where(eq(clients.id, clientId))
+    .limit(1);
+
+  if (!clientRow) {
+    return null;
+  }
+
+  const [wsRow] = await db
+    .select()
+    .from(clientWorkspaces)
+    .where(eq(clientWorkspaces.clientId, clientId))
+    .limit(1);
+
+  if (wsRow) {
+    return {
+      client: clientRow,
+      workspace: wsRow.stateJson,
+      initialized: true,
+      isSampleEligible: clientRow.id === 'cli-sbw',
+      updatedAt: wsRow.updatedAt.toISOString(),
+    };
+  }
+
+  const blank = buildBlankWorkspaceForClient(clientRow);
+  return {
+    client: clientRow,
+    workspace: blank,
+    initialized: false,
+    isSampleEligible: clientRow.id === 'cli-sbw',
+    updatedAt: null,
+  };
+}
+
+export async function saveClientWorkspaceRecord(
+  clientId: string,
+  stateJson: unknown,
+  updatedByEmail: string
+) {
+  const [saved] = await db
+    .insert(clientWorkspaces)
+    .values({
+      clientId,
+      stateJson,
+      updatedByEmail,
+      updatedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: clientWorkspaces.clientId,
+      set: {
+        stateJson,
+        updatedByEmail,
+        updatedAt: new Date(),
+      },
+    })
+    .returning();
+
+  return saved;
 }

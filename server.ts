@@ -19,12 +19,15 @@ import {
 } from './src/db/schema.ts';
 import {
   ensureSeedData,
+  getClientWorkspaceRecord,
   hydrateClientById,
   hydrateClients,
   hydrateOpsTeam,
+  saveClientWorkspaceRecord,
   SUBSCRIPTION_PLANS,
   UPLOADS_DIR,
   upsertUserRecord,
+  validateWorkspacePayload,
 } from './src/db/repository.ts';
 import {
   hashToken,
@@ -152,7 +155,7 @@ const upload = multer({
 
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '5mb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -726,7 +729,110 @@ async function startServer() {
     }
   );
 
+  // --- Client Isolated Payroll Workspace Routes (Strictly Own client_id ONLY) ---
+  app.get('/api/workspace', requireAuth, requireRole('client'), async (req: AuthRequest, res) => {
+    try {
+      const clientId = req.authUser!.clientId || '';
+      if (!clientId) {
+        res.status(403).json({ error: 'No client account linked to this session.' });
+        return;
+      }
+      const record = await getClientWorkspaceRecord(clientId);
+      if (!record) {
+        res.status(404).json({ error: 'Client record not found.' });
+        return;
+      }
+      if (record.client.subscriptionStatus !== 'active') {
+        res.status(403).json({ error: 'An active subscription is required to access the payroll workspace.' });
+        return;
+      }
+      res.json({
+        workspace: record.workspace,
+        initialized: record.initialized,
+        isSampleEligible: record.isSampleEligible,
+        updatedAt: record.updatedAt,
+        clientCompanyName: record.client.companyName,
+      });
+    } catch (error) {
+      console.error('Load client workspace failed:', error);
+      res.status(500).json({ error: 'Failed to load your payroll workspace.' });
+    }
+  });
+
+  app.put('/api/workspace', requireAuth, requireRole('client'), async (req: AuthRequest, res) => {
+    try {
+      const clientId = req.authUser!.clientId || '';
+      if (!clientId) {
+        res.status(403).json({ error: 'No client account linked to this session.' });
+        return;
+      }
+      const [clientRow] = await db.select().from(clients).where(eq(clients.id, clientId)).limit(1);
+      if (!clientRow) {
+        res.status(404).json({ error: 'Client record not found.' });
+        return;
+      }
+      if (clientRow.subscriptionStatus !== 'active') {
+        res.status(403).json({ error: 'An active subscription is required to save payroll data.' });
+        return;
+      }
+      const payload = req.body?.workspace;
+      const check = validateWorkspacePayload(payload);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      const saved = await saveClientWorkspaceRecord(clientId, payload, req.authUser!.email);
+      res.json({ ok: true, updatedAt: saved.updatedAt.toISOString() });
+    } catch (error) {
+      console.error('Save client workspace failed:', error);
+      res.status(500).json({ error: 'Failed to save your payroll workspace.' });
+    }
+  });
+
   // --- Super Admin Routes ---
+  app.get('/api/admin/clients/:clientId/workspace', requireAuth, requireRole('super_admin'), async (req, res) => {
+    try {
+      const clientId = cleanStr(req.params['clientId'], 60);
+      const record = await getClientWorkspaceRecord(clientId);
+      if (!record) {
+        res.status(404).json({ error: 'Client not found.' });
+        return;
+      }
+      res.json({
+        workspace: record.workspace,
+        initialized: record.initialized,
+        isSampleEligible: record.isSampleEligible,
+        updatedAt: record.updatedAt,
+        clientCompanyName: record.client.companyName,
+      });
+    } catch (error) {
+      console.error('Super Admin load client workspace failed:', error);
+      res.status(500).json({ error: 'Failed to load client workspace.' });
+    }
+  });
+
+  app.put('/api/admin/clients/:clientId/workspace', requireAuth, requireRole('super_admin'), async (req: AuthRequest, res) => {
+    try {
+      const clientId = cleanStr(req.params['clientId'], 60);
+      const [clientRow] = await db.select().from(clients).where(eq(clients.id, clientId)).limit(1);
+      if (!clientRow) {
+        res.status(404).json({ error: 'Client not found.' });
+        return;
+      }
+      const payload = req.body?.workspace;
+      const check = validateWorkspacePayload(payload);
+      if (!check.ok) {
+        res.status(400).json({ error: check.error });
+        return;
+      }
+      const saved = await saveClientWorkspaceRecord(clientId, payload, req.authUser!.email);
+      res.json({ ok: true, updatedAt: saved.updatedAt.toISOString() });
+    } catch (error) {
+      console.error('Super Admin save client workspace failed:', error);
+      res.status(500).json({ error: 'Failed to save client workspace.' });
+    }
+  });
+
   app.get('/api/admin/overview', requireAuth, requireRole('super_admin'), async (_req, res) => {
     try {
       const [allClients, opsList] = await Promise.all([

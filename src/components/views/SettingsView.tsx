@@ -25,6 +25,7 @@ const SKILLS: SkillCategory[] = [
 export const SettingsView: React.FC = () => {
   const {
     state,
+    isSampleEligible,
     updateCompany,
     upsertClient,
     deleteClient,
@@ -93,7 +94,7 @@ export const SettingsView: React.FC = () => {
     <div>
       <PageHeader
         title="Settings & Backup"
-        meta="Contractor profile · Statutory codes · Haryana minimum wages · Local JSON backup"
+        meta="Contractor profile · Statutory codes · Haryana minimum wages · JSON backup"
         actions={
           <>
             <button
@@ -144,7 +145,7 @@ export const SettingsView: React.FC = () => {
               </p>
             </div>
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
-              <Save className="h-3.5 w-3.5" /> Auto-saved locally
+              <Save className="h-3.5 w-3.5" /> Auto-saved to your account
             </span>
           </div>
 
@@ -372,10 +373,12 @@ export const SettingsView: React.FC = () => {
         <section className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h3 className="font-display text-sm font-semibold text-slate-900">
-              Reset Local Data
+              {isSampleEligible ? 'Reset Sample Workspace' : 'Clear Workspace Data'}
             </h3>
             <p className="text-xs text-slate-500">
-              Clears local browser edits and reloads the original 16 Haryana sample employees.
+              {isSampleEligible
+                ? 'Reloads the original 16 Haryana sample employees for this demo account.'
+                : 'Removes Principal Parties, Factories, and Employees from your private workspace while keeping your company profile.'}
             </p>
           </div>
           {!showResetConfirm ? (
@@ -384,7 +387,7 @@ export const SettingsView: React.FC = () => {
               className="inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 transition-colors shrink-0"
             >
               <RotateCcw className="h-4 w-4" />
-              Reset to Sample Data
+              {isSampleEligible ? 'Reset to Sample Data' : 'Clear My Workspace'}
             </button>
           ) : (
             <div className="flex items-center gap-2 shrink-0">

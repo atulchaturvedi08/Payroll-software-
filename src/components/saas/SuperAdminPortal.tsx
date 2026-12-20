@@ -4,6 +4,7 @@ import {
   CreditCard,
   Download,
   Eye,
+  FolderOpen,
   LogOut,
   Plus,
   RefreshCw,
@@ -32,6 +33,7 @@ import { downloadTextFile, PYTHON_BACKEND_FILES } from '../../utils/pythonBacken
 
 interface SuperAdminPortalProps {
   user: AuthUser;
+  onOpenClientWorkspace: (client: ClientAccount) => void;
   onLogout: () => void;
 }
 
@@ -53,7 +55,11 @@ const KYC_STATUS_STYLES: Record<KycStatus, string> = {
   rejected: 'text-red-700',
 };
 
-export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({ user, onLogout }) => {
+export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({
+  user,
+  onOpenClientWorkspace,
+  onLogout,
+}) => {
   const [tab, setTab] = useState<'clients' | 'ops' | 'backend'>('clients');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -563,13 +569,24 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({ user, onLogo
                             </div>
                           </td>
                           <td className="px-4 py-3 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => openManageClient(client)}
-                              className="rounded-md bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
-                            >
-                              Manage
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onOpenClientWorkspace(client)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-blue-900 hover:text-blue-900"
+                                title="Open this client's isolated payroll workspace"
+                              >
+                                <FolderOpen className="h-3.5 w-3.5" />
+                                Workspace
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openManageClient(client)}
+                                className="rounded-md bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+                              >
+                                Manage
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -858,23 +875,37 @@ export const SuperAdminPortal: React.FC<SuperAdminPortalProps> = ({ user, onLogo
                   </div>
                 </div>
 
-                <div className="flex flex-wrap justify-end gap-2 pt-2">
+                <div className="flex flex-wrap justify-between gap-2 pt-2">
                   <button
                     type="button"
-                    disabled={saving}
-                    onClick={() => handleSaveSubscription('active')}
-                    className="rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    onClick={() => {
+                      const target = selectedClient;
+                      setSelectedClient(null);
+                      onOpenClientWorkspace(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-blue-900 bg-white px-3.5 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50"
                   >
-                    Activate Subscription
+                    <FolderOpen className="h-3.5 w-3.5" />
+                    Open Client Workspace
                   </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => handleSaveSubscription()}
-                    className="rounded-md bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
-                  >
-                    Save Changes
-                  </button>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveSubscription('active')}
+                      className="rounded-md bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-60"
+                    >
+                      Activate Subscription
+                    </button>
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => handleSaveSubscription()}
+                      className="rounded-md bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60"
+                    >
+                      Save Changes
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

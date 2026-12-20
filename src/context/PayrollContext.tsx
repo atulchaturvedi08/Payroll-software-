@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AttendanceRecord,
   ChallanMeta,
@@ -14,7 +14,7 @@ import {
   RateSummaryRow,
   WorkspaceState,
 } from '../types/payroll';
-import { DEFAULT_PAYROLL_HEADERS } from '../data/seedData';
+import { createSeedState, DEFAULT_PAYROLL_HEADERS } from '../data/seedData';
 import {
   aggregatePayrollTotals,
   computeDepartmentSummary,
@@ -23,15 +23,23 @@ import {
   createDefaultAttendance,
 } from '../utils/payrollEngine';
 import {
-  clearWorkspaceState,
-  loadWorkspaceState,
-  saveWorkspaceState,
+  normalizeWorkspaceState,
+  purgeLegacySharedWorkspaceCache,
 } from '../utils/storage';
+import { apiFetch } from '../utils/api';
 
 interface ToastMessage {
   id: number;
   text: string;
   tone: 'success' | 'info' | 'error';
+}
+
+interface WorkspaceApiResponse {
+  workspace: Partial<WorkspaceState>;
+  initialized: boolean;
+  isSampleEligible: boolean;
+  updatedAt: string | null;
+  clientCompanyName: string;
 }
 
 interface PayrollContextValue {
@@ -51,6 +59,7 @@ interface PayrollContextValue {
   rateSummary: RateSummaryRow[];
   departments: string[];
   activeChallanMeta: ChallanMeta;
+  isSampleEligible: boolean;
   addEmployee: (emp: Employee) => void;
   bulkAddEmployees: (emps: Employee[]) => void;
   updateEmployee: (emp: Employee) => void;
@@ -79,22 +88,98 @@ interface PayrollContextValue {
 
 const PayrollContext = createContext<PayrollContextValue | null>(null);
 
-export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
+interface PayrollProviderProps {
+  mode: 'client' | 'super_admin';
+  targetClientId: string;
+  children: React.ReactNode;
+}
+
+export const PayrollProvider: React.FC<PayrollProviderProps> = ({
+  mode,
+  targetClientId,
   children,
 }) => {
-  const [state, setState] = useState<WorkspaceState>(() => loadWorkspaceState());
-  // Default Client Portal entry to Principal Party -> Site Selector flow
+  const endpoint =
+    mode === 'super_admin'
+      ? `/api/admin/clients/${encodeURIComponent(targetClientId)}/workspace`
+      : '/api/workspace';
+
+  const [state, setState] = useState<WorkspaceState | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [isSampleEligible, setIsSampleEligible] = useState(false);
   const [route, setRoute] = useState<NavRoute>('sites');
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [onboardingFocusId, setOnboardingFocusId] = useState<string | null>(null);
 
-  useEffect(() => {
-    saveWorkspaceState(state);
-  }, [state]);
+  const hydratedRef = useRef(false);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const notify = (text: string, tone: 'success' | 'info' | 'error' = 'success') => {
+  const notify = useCallback((text: string, tone: 'success' | 'info' | 'error' = 'success') => {
     setToast({ id: Date.now(), text, tone });
-  };
+  }, []);
+
+  const loadFromServer = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    hydratedRef.current = false;
+    purgeLegacySharedWorkspaceCache();
+
+    try {
+      const res = await apiFetch<WorkspaceApiResponse>(endpoint);
+      setIsSampleEligible(Boolean(res.isSampleEligible));
+
+      let nextState: WorkspaceState;
+      if (!res.initialized && res.isSampleEligible) {
+        // Seed the 16 Haryana sample employees ONLY for the demo client (cli-sbw)
+        nextState = createSeedState();
+        // Immediately persist initial seed so future loads read straight from DB
+        await apiFetch(endpoint, {
+          method: 'PUT',
+          body: JSON.stringify({ workspace: nextState }),
+        }).catch(() => {});
+      } else {
+        nextState = normalizeWorkspaceState(
+          res.workspace || {},
+          res.workspace?.company
+        );
+      }
+
+      setState(nextState);
+      hydratedRef.current = true;
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load payroll workspace.');
+    } finally {
+      setLoading(false);
+    }
+  }, [endpoint]);
+
+  useEffect(() => {
+    loadFromServer();
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [loadFromServer]);
+
+  // Persist every change strictly to this client's isolated Cloud SQL row (debounced)
+  useEffect(() => {
+    if (!hydratedRef.current || !state) return;
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = setTimeout(() => {
+      apiFetch(endpoint, {
+        method: 'PUT',
+        body: JSON.stringify({ workspace: state }),
+      }).catch((err) => {
+        notify(
+          err instanceof Error ? err.message : 'Could not save changes to server.',
+          'error'
+        );
+      });
+    }, 350);
+    return () => {
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+    };
+  }, [state, endpoint, notify]);
 
   useEffect(() => {
     if (!toast) return;
@@ -103,22 +188,25 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   }, [toast]);
 
   const activeClient = useMemo(() => {
-    if (!state.selectedClientId || state.selectedClientId === 'ALL') return undefined;
+    if (!state || !state.selectedClientId || state.selectedClientId === 'ALL') return undefined;
     return state.clients.find((c) => c.id === state.selectedClientId);
-  }, [state.clients, state.selectedClientId]);
+  }, [state]);
 
   const activePrincipalParty = useMemo(() => {
+    if (!state) return undefined;
     const pid = state.selectedPrincipalPartyId || activeClient?.principalPartyId;
     if (!pid) return undefined;
     return state.principalParties.find((p) => p.id === pid);
-  }, [state.principalParties, state.selectedPrincipalPartyId, activeClient]);
+  }, [state, activeClient]);
 
   const filteredEmployees = useMemo(() => {
+    if (!state) return [];
     if (!state.selectedClientId || state.selectedClientId === 'ALL') return state.employees;
     return state.employees.filter((e) => e.clientSiteId === state.selectedClientId);
-  }, [state.employees, state.selectedClientId]);
+  }, [state]);
 
   const allPayrollRows = useMemo(() => {
+    if (!state) return [];
     const monthAtt = state.attendanceByMonth[state.selectedMonth] || {};
     return state.employees.map((emp) =>
       computeEmployeePayroll(
@@ -129,45 +217,78 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
         state.payrollHeaders
       )
     );
-  }, [state.employees, state.attendanceByMonth, state.selectedMonth, state.company, state.payrollHeaders]);
+  }, [state]);
 
   const payrollRows = useMemo(() => {
+    if (!state) return [];
     if (!state.selectedClientId || state.selectedClientId === 'ALL') return allPayrollRows;
     return allPayrollRows.filter((r) => r.employee.clientSiteId === state.selectedClientId);
-  }, [allPayrollRows, state.selectedClientId]);
+  }, [allPayrollRows, state]);
 
   const totals = useMemo(() => aggregatePayrollTotals(payrollRows), [payrollRows]);
   const departmentSummary = useMemo(() => computeDepartmentSummary(payrollRows), [payrollRows]);
   const rateSummary = useMemo(() => computeRateSummary(payrollRows), [payrollRows]);
 
   const departments = useMemo(() => {
+    if (!state) return [];
     const set = new Set<string>();
     state.employees.forEach((e) => set.add(e.department));
     return Array.from(set).sort();
-  }, [state.employees]);
+  }, [state]);
 
   const activeChallanMeta: ChallanMeta = useMemo(() => {
+    const m = state?.selectedMonth || '2026-11';
     return (
-      state.challanMetaByMonth[state.selectedMonth] || {
+      state?.challanMetaByMonth[m] || {
         pfTrrn: '',
         pfChallanDate: '',
-        pfDueDate: `${state.selectedMonth}-15`,
+        pfDueDate: `${m}-15`,
         esicChallanNo: '',
         esicChallanDate: '',
-        esicDueDate: `${state.selectedMonth}-15`,
+        esicDueDate: `${m}-15`,
         lwfReceiptNo: '',
         lwfPaymentDate: '',
-        lwfDueDate: `${state.selectedMonth}-28`,
+        lwfDueDate: `${m}-28`,
       }
     );
-  }, [state.challanMetaByMonth, state.selectedMonth]);
+  }, [state]);
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        Loading isolated payroll workspace...
+      </div>
+    );
+  }
+
+  if (loadError || !state) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
+        <div className="max-w-md rounded-lg border border-red-200 bg-white p-6 text-center shadow-sm">
+          <h2 className="text-base font-bold text-slate-900">Could not open workspace</h2>
+          <p className="mt-2 text-xs text-red-700">{loadError || 'Workspace unavailable.'}</p>
+          <button
+            type="button"
+            onClick={loadFromServer}
+            className="mt-4 rounded-md bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
+          >
+            Try Again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const updateState = (updater: (prev: WorkspaceState) => WorkspaceState) => {
+    setState((prev) => (prev ? updater(prev) : prev));
+  };
 
   const setSelectedMonth = (monthKey: string) => {
-    setState((prev) => ({ ...prev, selectedMonth: monthKey }));
+    updateState((prev) => ({ ...prev, selectedMonth: monthKey }));
   };
 
   const setSelectedPrincipalPartyId = (partyId: string) => {
-    setState((prev) => {
+    updateState((prev) => {
       const currentSite = prev.clients.find((c) => c.id === prev.selectedClientId);
       const keepSite = currentSite && currentSite.principalPartyId === partyId;
       return {
@@ -179,7 +300,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const setSelectedClientId = (clientId: string) => {
-    setState((prev) => {
+    updateState((prev) => {
       const site = prev.clients.find((c) => c.id === clientId);
       return {
         ...prev,
@@ -190,7 +311,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const addEmployee = (emp: Employee) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       employees: [...prev.employees, emp],
     }));
@@ -199,7 +320,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const bulkAddEmployees = (emps: Employee[]) => {
     if (emps.length === 0) return;
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       employees: [...prev.employees, ...emps],
     }));
@@ -207,7 +328,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateEmployee = (emp: Employee) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       employees: prev.employees.map((e) => (e.id === emp.id ? emp : e)),
     }));
@@ -215,7 +336,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const deleteEmployee = (empId: string) => {
-    setState((prev) => {
+    updateState((prev) => {
       const target = prev.employees.find((e) => e.id === empId);
       if (target) {
         notify(`Removed ${target.name} from master.`, 'info');
@@ -228,7 +349,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateAttendance = (employeeId: string, patch: Partial<AttendanceRecord>) => {
-    setState((prev) => {
+    updateState((prev) => {
       const m = prev.selectedMonth;
       const monthMap = prev.attendanceByMonth[m] || {};
       const current = monthMap[employeeId] || createDefaultAttendance(employeeId, m);
@@ -254,7 +375,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   const bulkUpdateAttendance = (patches: Record<string, Partial<AttendanceRecord>>) => {
     const ids = Object.keys(patches);
     if (ids.length === 0) return;
-    setState((prev) => {
+    updateState((prev) => {
       const m = prev.selectedMonth;
       const monthMap = { ...(prev.attendanceByMonth[m] || {}) };
       for (const employeeId of ids) {
@@ -280,11 +401,11 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const fillAllFullAttendance = () => {
-    setState((prev) => {
+    updateState((prev) => {
       const m = prev.selectedMonth;
       const monthMap = { ...(prev.attendanceByMonth[m] || {}) };
       for (const emp of prev.employees) {
-        if (prev.selectedClientId !== 'ALL' && emp.clientSiteId !== prev.selectedClientId) {
+        if (prev.selectedClientId && prev.selectedClientId !== 'ALL' && emp.clientSiteId !== prev.selectedClientId) {
           continue;
         }
         const def = createDefaultAttendance(emp.id, m);
@@ -303,7 +424,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateCompany = (patch: Partial<CompanyProfile>) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       company: { ...prev.company, ...patch },
     }));
@@ -336,7 +457,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
         party.name.trim().replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase(),
     };
 
-    setState((prev) => {
+    updateState((prev) => {
       const exists = prev.principalParties.some((p) => p.id === cleanParty.id);
       const nextParties = exists
         ? prev.principalParties.map((p) => (p.id === cleanParty.id ? cleanParty : p))
@@ -351,7 +472,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const deletePrincipalParty = (partyId: string) => {
-    setState((prev) => {
+    updateState((prev) => {
       const removedSiteIds = new Set(
         prev.clients.filter((c) => c.principalPartyId === partyId).map((c) => c.id)
       );
@@ -373,7 +494,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const upsertClient = (client: ClientSite) => {
-    setState((prev) => {
+    updateState((prev) => {
       const exists = prev.clients.some((c) => c.id === client.id);
       return {
         ...prev,
@@ -386,7 +507,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const deleteClient = (clientId: string) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       clients: prev.clients.filter((c) => c.id !== clientId),
       selectedClientId:
@@ -397,7 +518,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const selectSiteAndEnter = (siteId: string) => {
     const found = state.clients.find((c) => c.id === siteId);
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       selectedPrincipalPartyId: found?.principalPartyId || '',
       selectedClientId: found ? found.id : '',
@@ -409,12 +530,12 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updatePayrollHeaders = (headers: PayrollHeadersConfig) => {
-    setState((prev) => ({ ...prev, payrollHeaders: headers }));
+    updateState((prev) => ({ ...prev, payrollHeaders: headers }));
     notify('Payroll Earning & Deduction headers updated.');
   };
 
   const resetPayrollHeaders = () => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       payrollHeaders: { ...DEFAULT_PAYROLL_HEADERS, customColumns: [] },
     }));
@@ -422,7 +543,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateChallanMeta = (patch: Partial<ChallanMeta>) => {
-    setState((prev) => {
+    updateState((prev) => {
       const m = prev.selectedMonth;
       const cur = prev.challanMetaByMonth[m] || activeChallanMeta;
       return {
@@ -436,21 +557,38 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
   };
 
   const updateInvoiceSettings = (patch: Partial<InvoiceSettings>) => {
-    setState((prev) => ({
+    updateState((prev) => ({
       ...prev,
       invoiceSettings: { ...prev.invoiceSettings, ...patch },
     }));
   };
 
   const replaceState = (next: WorkspaceState) => {
-    setState(next);
-    notify('Backup restored successfully.');
+    setState(normalizeWorkspaceState(next, state.company));
+    notify('Backup restored to your isolated workspace.');
   };
 
   const resetToSample = () => {
-    const fresh = clearWorkspaceState();
-    setState(fresh);
-    notify('Workspace reset to 16 sample Haryana employees.', 'info');
+    if (isSampleEligible) {
+      setState(createSeedState());
+      notify('Workspace reset to 16 sample Haryana employees.', 'info');
+    } else {
+      setState((prev) =>
+        prev
+          ? {
+              ...prev,
+              selectedPrincipalPartyId: '',
+              selectedClientId: '',
+              principalParties: [],
+              clients: [],
+              employees: [],
+              attendanceByMonth: {},
+              challanMetaByMonth: {},
+            }
+          : prev
+      );
+      notify('Workspace cleared. Only your company profile was kept.', 'info');
+    }
   };
 
   return (
@@ -472,6 +610,7 @@ export const PayrollProvider: React.FC<{ children: React.ReactNode }> = ({
         rateSummary,
         departments,
         activeChallanMeta,
+        isSampleEligible,
         addEmployee,
         bulkAddEmployees,
         updateEmployee,

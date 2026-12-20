@@ -1,6 +1,7 @@
 import {
   boolean,
   integer,
+  jsonb,
   pgTable,
   serial,
   text,
@@ -122,4 +123,13 @@ export const sessions = pgTable('sessions', {
   opsId: text('ops_id'),
   expiresAt: timestamp('expires_at').notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const clientWorkspaces = pgTable('client_workspaces', {
+  clientId: text('client_id')
+    .primaryKey()
+    .references(() => clients.id, { onDelete: 'cascade' }),
+  stateJson: jsonb('state_json').notNull(),
+  updatedByEmail: text('updated_by_email').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

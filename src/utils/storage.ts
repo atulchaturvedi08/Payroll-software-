@@ -1,82 +1,69 @@
 import { WorkspaceState } from '../types/payroll';
 import { createSeedState, DEFAULT_PAYROLL_HEADERS } from '../data/seedData';
 
-const STORAGE_KEY = 'paysetu_compliance_state_v1';
+const LEGACY_STORAGE_KEY = 'paysetu_compliance_state_v1';
 
-export function loadWorkspaceState(): WorkspaceState {
+/**
+ * Safely clears any legacy shared browser storage key so clients never
+ * inherit another client's cached workspace on a shared device.
+ */
+export function purgeLegacySharedWorkspaceCache(): void {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return createSeedState();
-    const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
-    if (!parsed || !Array.isArray(parsed.employees) || !parsed.company) {
-      return createSeedState();
-    }
-    const seed = createSeedState();
-    const principalParties =
-      Array.isArray(parsed.principalParties) && parsed.principalParties.length > 0
-        ? parsed.principalParties
-        : seed.principalParties;
-
-    const clients = (Array.isArray(parsed.clients) && parsed.clients.length > 0
-      ? parsed.clients
-      : seed.clients
-    ).map((c, idx) => ({
-      ...c,
-      principalPartyId:
-        c.principalPartyId ||
-        principalParties.find((p) => p.name === c.principalEmployer)?.id ||
-        principalParties[0]?.id ||
-        '',
-      factoryCode: c.factoryCode || `FAC-${String(idx + 1).padStart(2, '0')}`,
-    }));
-
-    const selectedClientId =
-      parsed.selectedClientId === 'ALL' ? '' : (parsed.selectedClientId || '');
-    const matchedSite = clients.find((c) => c.id === selectedClientId);
-    const selectedPrincipalPartyId =
-      parsed.selectedPrincipalPartyId !== undefined
-        ? parsed.selectedPrincipalPartyId
-        : (matchedSite?.principalPartyId || '');
-
-    return {
-      ...seed,
-      ...parsed,
-      selectedPrincipalPartyId,
-      selectedClientId: matchedSite ? matchedSite.id : '',
-      principalParties,
-      clients,
-      payrollHeaders: {
-        ...DEFAULT_PAYROLL_HEADERS,
-        ...(parsed.payrollHeaders || {}),
-        customColumns: Array.isArray(parsed.payrollHeaders?.customColumns)
-          ? parsed.payrollHeaders.customColumns
-          : [],
-      },
-      company: { ...seed.company, ...parsed.company },
-      invoiceSettings: { ...seed.invoiceSettings, ...parsed.invoiceSettings },
-      attendanceByMonth: parsed.attendanceByMonth || seed.attendanceByMonth,
-      challanMetaByMonth: parsed.challanMetaByMonth || seed.challanMetaByMonth,
-    };
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
-    return createSeedState();
+    // Ignore storage access errors
   }
 }
 
-export function saveWorkspaceState(state: WorkspaceState): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-}
+export function normalizeWorkspaceState(
+  raw: Partial<WorkspaceState>,
+  fallbackCompany?: WorkspaceState['company']
+): WorkspaceState {
+  const seed = createSeedState();
+  const baseCompany = fallbackCompany || seed.company;
+  const principalParties = Array.isArray(raw.principalParties)
+    ? raw.principalParties
+    : [];
 
-export function clearWorkspaceState(): WorkspaceState {
-  try {
-    localStorage.removeItem(STORAGE_KEY);
-  } catch {
-    // Ignore
-  }
-  return createSeedState();
+  const clients = (Array.isArray(raw.clients) ? raw.clients : []).map((c, idx) => ({
+    ...c,
+    principalPartyId:
+      c.principalPartyId ||
+      principalParties.find((p) => p.name === c.principalEmployer)?.id ||
+      principalParties[0]?.id ||
+      '',
+    factoryCode: c.factoryCode || `FAC-${String(idx + 1).padStart(2, '0')}`,
+  }));
+
+  const rawSelectedClient =
+    raw.selectedClientId === 'ALL' ? '' : (raw.selectedClientId || '');
+  const matchedSite = clients.find((c) => c.id === rawSelectedClient);
+  const selectedPrincipalPartyId =
+    raw.selectedPrincipalPartyId &&
+    principalParties.some((p) => p.id === raw.selectedPrincipalPartyId)
+      ? raw.selectedPrincipalPartyId
+      : (matchedSite?.principalPartyId || '');
+
+  return {
+    version: 1,
+    selectedMonth: raw.selectedMonth || seed.selectedMonth,
+    selectedPrincipalPartyId,
+    selectedClientId: matchedSite ? matchedSite.id : '',
+    company: { ...baseCompany, ...(raw.company || {}) },
+    payrollHeaders: {
+      ...DEFAULT_PAYROLL_HEADERS,
+      ...(raw.payrollHeaders || {}),
+      customColumns: Array.isArray(raw.payrollHeaders?.customColumns)
+        ? raw.payrollHeaders.customColumns
+        : [],
+    },
+    principalParties,
+    clients,
+    employees: Array.isArray(raw.employees) ? raw.employees : [],
+    attendanceByMonth: raw.attendanceByMonth || {},
+    challanMetaByMonth: raw.challanMetaByMonth || {},
+    invoiceSettings: { ...seed.invoiceSettings, ...(raw.invoiceSettings || {}) },
+  };
 }
 
 export function exportBackupJson(state: WorkspaceState): void {

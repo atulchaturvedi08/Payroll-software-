@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { LogOut, Menu, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, LogOut, Menu, ShieldCheck } from 'lucide-react';
 import { PayrollProvider, usePayroll } from './context/PayrollContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Toast } from './components/ui/Toast';
@@ -47,12 +47,16 @@ const ROUTE_LABELS: Record<string, string> = {
 
 interface WorkspaceShellProps {
   clientAccount: ClientAccount;
-  onOpenAccount: () => void;
+  isSuperAdminView?: boolean;
+  onBackToSuperAdmin?: () => void;
+  onOpenAccount?: () => void;
   onLogout: () => void;
 }
 
 const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
   clientAccount,
+  isSuperAdminView = false,
+  onBackToSuperAdmin,
   onOpenAccount,
   onLogout,
 }) => {
@@ -184,15 +188,28 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={onOpenAccount}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              title="Subscription & KYC"
-            >
-              <ShieldCheck className="h-3.5 w-3.5 text-blue-900" />
-              <span className="hidden sm:inline">KYC & Plan</span>
-            </button>
+            {isSuperAdminView && onBackToSuperAdmin ? (
+              <button
+                type="button"
+                onClick={onBackToSuperAdmin}
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Back to Admin</span>
+              </button>
+            ) : (
+              onOpenAccount && (
+                <button
+                  type="button"
+                  onClick={onOpenAccount}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  title="Subscription & KYC"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-blue-900" />
+                  <span className="hidden sm:inline">KYC & Plan</span>
+                </button>
+              )
+            )}
 
             <button
               type="button"
@@ -219,6 +236,7 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
 export default function App() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [clientAccount, setClientAccount] = useState<ClientAccount | null>(null);
+  const [adminInspectClient, setAdminInspectClient] = useState<ClientAccount | null>(null);
   const [plans, setPlans] = useState<PlanDef[]>([]);
   const [showClientAccountPanel, setShowClientAccountPanel] = useState(false);
 
@@ -256,6 +274,7 @@ export default function App() {
     setAuthToken(null);
     setAuthUser(null);
     setClientAccount(null);
+    setAdminInspectClient(null);
     setShowClientAccountPanel(false);
   };
 
@@ -264,7 +283,29 @@ export default function App() {
   }
 
   if (authUser.role === 'super_admin') {
-    return <SuperAdminPortal user={authUser} onLogout={handleLogout} />;
+    if (adminInspectClient) {
+      return (
+        <PayrollProvider
+          key={`admin-${adminInspectClient.id}`}
+          mode="super_admin"
+          targetClientId={adminInspectClient.id}
+        >
+          <WorkspaceShell
+            clientAccount={adminInspectClient}
+            isSuperAdminView
+            onBackToSuperAdmin={() => setAdminInspectClient(null)}
+            onLogout={handleLogout}
+          />
+        </PayrollProvider>
+      );
+    }
+    return (
+      <SuperAdminPortal
+        user={authUser}
+        onOpenClientWorkspace={(client) => setAdminInspectClient(client)}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   if (authUser.role === 'ops_support') {
@@ -295,7 +336,11 @@ export default function App() {
   }
 
   return (
-    <PayrollProvider>
+    <PayrollProvider
+      key={`client-${clientAccount.id}`}
+      mode="client"
+      targetClientId={clientAccount.id}
+    >
       <WorkspaceShell
         clientAccount={clientAccount}
         onOpenAccount={() => setShowClientAccountPanel(true)}
