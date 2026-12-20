@@ -21,6 +21,7 @@ import { SettingsView } from './components/views/SettingsView';
 import { LandingPortal } from './components/saas/LandingPortal';
 import { SuperAdminPortal } from './components/saas/SuperAdminPortal';
 import { OpsSupportPortal } from './components/saas/OpsSupportPortal';
+import { SupervisorPortal } from './components/saas/SupervisorPortal';
 import { ClientAccountPanel } from './components/saas/ClientAccountPanel';
 import { generateMonthList, getShortMonthLabel } from './utils/formatters';
 import { apiFetch, setAuthToken } from './utils/api';
@@ -314,6 +315,10 @@ export default function App() {
 
   if (authUser.role === 'ops_support') {
     return <OpsSupportPortal user={authUser} onLogout={handleLogout} />;
+  }
+
+  if (authUser.role === 'supervisor') {
+    return <SupervisorPortal user={authUser} onLogout={handleLogout} />;
   }
 
   // Client Portal

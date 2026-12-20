@@ -5,9 +5,9 @@ import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
 import nodemailer from 'nodemailer';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql } from 'drizzle-orm';
 import { createServer as createViteServer } from 'vite';
-import { db } from './src/db/index.ts';
+import { createPool, db } from './src/db/index.ts';
 import {
   clients,
   emailOtps,
@@ -15,6 +15,7 @@ import {
   opsClientMappings,
   opsMembers,
   sessions,
+  supervisors,
   supportNotes,
 } from './src/db/schema.ts';
 import {
@@ -23,6 +24,8 @@ import {
   hydrateClientById,
   hydrateClients,
   hydrateOpsTeam,
+  mutateClientWorkspaceAtomic,
+  pruneExpiredAuthRecords,
   saveClientWorkspaceRecord,
   SUBSCRIPTION_PLANS,
   UPLOADS_DIR,
@@ -36,6 +39,7 @@ import {
   resolveUserByEmail,
   type AuthRequest,
 } from './src/middleware/auth.ts';
+import { createRateLimiter } from './src/middleware/rateLimit.ts';
 import { adminAuth } from './src/lib/firebase-admin.ts';
 import type {
   ClientType,
@@ -162,6 +166,26 @@ async function startServer() {
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
+
+  const apiLimiter = createRateLimiter({ windowMs: 60 * 1000, max: 300 });
+  const authLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    max: 25,
+    message: 'Too many authentication attempts. Please wait a minute and try again.',
+  });
+
+  // Liveness / readiness endpoint for Cloud Run autoscaling & load balancer probes
+  app.get('/api/health', async (_req, res) => {
+    try {
+      await db.execute(sql`SELECT 1`);
+      res.json({ ok: true, db: 'ok', uptimeSec: Math.round(process.uptime()) });
+    } catch {
+      res.status(503).json({ ok: false, db: 'unavailable' });
+    }
+  });
+
+  app.use('/api', apiLimiter);
+  app.use(['/api/auth/request-otp', '/api/auth/verify-otp', '/api/public/register'], authLimiter);
 
   // Lazy DB seed on first API call (no eager startup DB probe)
   app.use('/api', async (_req, res, next) => {
@@ -326,6 +350,9 @@ async function startServer() {
         role: authUser.role,
         clientId: authUser.clientId ?? null,
         opsId: authUser.opsId ?? null,
+        supervisorId: authUser.supervisorId ?? null,
+        principalPartyId: authUser.principalPartyId ?? null,
+        clientSiteId: authUser.clientSiteId ?? null,
       });
 
       const rawToken = crypto.randomBytes(32).toString('hex');
@@ -340,6 +367,9 @@ async function startServer() {
         role: authUser.role,
         clientId: authUser.clientId ?? null,
         opsId: authUser.opsId ?? null,
+        supervisorId: authUser.supervisorId ?? null,
+        principalPartyId: authUser.principalPartyId ?? null,
+        clientSiteId: authUser.clientSiteId ?? null,
         expiresAt,
       });
 
@@ -382,6 +412,9 @@ async function startServer() {
         role: authUser.role,
         clientId: authUser.clientId ?? null,
         opsId: authUser.opsId ?? null,
+        supervisorId: authUser.supervisorId ?? null,
+        principalPartyId: authUser.principalPartyId ?? null,
+        clientSiteId: authUser.clientSiteId ?? null,
       });
       const client =
         authUser.role === 'client' && authUser.clientId
@@ -1176,6 +1209,550 @@ async function startServer() {
     }
   });
 
+  // --- Supervisor Management (Client owns own supervisors; Super Admin specifies clientId) ---
+  app.get('/api/supervisors', requireAuth, requireRole('client', 'super_admin'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      const targetClientId =
+        user.role === 'super_admin'
+          ? cleanStr(req.query['clientId'], 60)
+          : user.clientId || '';
+      if (!targetClientId) {
+        res.status(400).json({ error: 'Missing client identifier.' });
+        return;
+      }
+      const rows = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.clientId, targetClientId));
+
+      res.json({
+        supervisors: rows.map((s) => ({
+          id: s.id,
+          clientId: s.clientId,
+          principalPartyId: s.principalPartyId,
+          clientSiteId: s.clientSiteId,
+          name: s.name,
+          email: s.email,
+          mobile: s.mobile,
+          active: s.active,
+          createdAt: s.createdAt.toISOString(),
+        })),
+      });
+    } catch (error) {
+      console.error('List supervisors failed:', error);
+      res.status(500).json({ error: 'Failed to load supervisors.' });
+    }
+  });
+
+  app.post('/api/supervisors', requireAuth, requireRole('client', 'super_admin'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      const targetClientId =
+        user.role === 'super_admin'
+          ? cleanStr(req.body?.clientId, 60)
+          : user.clientId || '';
+      const principalPartyId = cleanStr(req.body?.principalPartyId, 80);
+      const clientSiteId = cleanStr(req.body?.clientSiteId, 80);
+      const name = cleanStr(req.body?.name, 120);
+      const email = cleanStr(req.body?.email, 160).toLowerCase();
+      const mobile = cleanStr(req.body?.mobile, 20);
+
+      if (!targetClientId || !principalPartyId || !clientSiteId || !name || !email) {
+        res.status(400).json({ error: 'Principal Party, Factory, Name, and Email are required.' });
+        return;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        res.status(400).json({ error: 'Enter a valid email address for the supervisor.' });
+        return;
+      }
+
+      // Check role-global email uniqueness so supervisor cannot collide with another login
+      if (await resolveUserByEmail(email)) {
+        res.status(409).json({ error: 'This email is already registered on the portal.' });
+        return;
+      }
+      const [existingAny] = await db
+        .select({ id: supervisors.id })
+        .from(supervisors)
+        .where(eq(supervisors.email, email))
+        .limit(1);
+      if (existingAny) {
+        res.status(409).json({ error: 'A supervisor with this email already exists.' });
+        return;
+      }
+
+      // Verify the Principal Party & Factory belong to this client's workspace
+      const record = await getClientWorkspaceRecord(targetClientId);
+      if (!record) {
+        res.status(404).json({ error: 'Client record not found.' });
+        return;
+      }
+      const ws = (record.workspace || {}) as {
+        principalParties?: { id: string }[];
+        clients?: { id: string; principalPartyId?: string }[];
+      };
+      const factoryOk = (ws.clients || []).some(
+        (c) => c.id === clientSiteId && (!c.principalPartyId || c.principalPartyId === principalPartyId)
+      );
+      if (!factoryOk) {
+        res.status(400).json({ error: 'Selected factory does not belong to your workspace.' });
+        return;
+      }
+
+      const id = `sup-${crypto.randomUUID().slice(0, 8)}`;
+      const [created] = await db
+        .insert(supervisors)
+        .values({
+          id,
+          clientId: targetClientId,
+          principalPartyId,
+          clientSiteId,
+          name,
+          email,
+          mobile,
+          active: true,
+        })
+        .returning();
+
+      res.status(201).json({
+        ok: true,
+        supervisor: {
+          id: created.id,
+          clientId: created.clientId,
+          principalPartyId: created.principalPartyId,
+          clientSiteId: created.clientSiteId,
+          name: created.name,
+          email: created.email,
+          mobile: created.mobile,
+          active: created.active,
+          createdAt: created.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      console.error('Create supervisor failed:', error);
+      res.status(500).json({ error: 'Failed to create supervisor.' });
+    }
+  });
+
+  app.patch('/api/supervisors/:supervisorId', requireAuth, requireRole('client', 'super_admin'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      const supervisorId = cleanStr(req.params['supervisorId'], 60);
+      const [existing] = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.id, supervisorId))
+        .limit(1);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Supervisor not found.' });
+        return;
+      }
+      if (user.role === 'client' && existing.clientId !== user.clientId) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+
+      const nextActive =
+        typeof req.body?.active === 'boolean' ? req.body.active : existing.active;
+      const nextName = req.body?.name ? cleanStr(req.body.name, 120) : existing.name;
+      const nextMobile =
+        req.body?.mobile !== undefined ? cleanStr(req.body.mobile, 20) : existing.mobile;
+
+      const [updated] = await db
+        .update(supervisors)
+        .set({ active: nextActive, name: nextName, mobile: nextMobile })
+        .where(eq(supervisors.id, supervisorId))
+        .returning();
+
+      if (!nextActive) {
+        await db.delete(sessions).where(eq(sessions.supervisorId, supervisorId));
+      }
+
+      res.json({
+        ok: true,
+        supervisor: {
+          id: updated.id,
+          clientId: updated.clientId,
+          principalPartyId: updated.principalPartyId,
+          clientSiteId: updated.clientSiteId,
+          name: updated.name,
+          email: updated.email,
+          mobile: updated.mobile,
+          active: updated.active,
+          createdAt: updated.createdAt.toISOString(),
+        },
+      });
+    } catch (error) {
+      console.error('Update supervisor failed:', error);
+      res.status(500).json({ error: 'Failed to update supervisor.' });
+    }
+  });
+
+  app.delete('/api/supervisors/:supervisorId', requireAuth, requireRole('client', 'super_admin'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      const supervisorId = cleanStr(req.params['supervisorId'], 60);
+      const [existing] = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.id, supervisorId))
+        .limit(1);
+
+      if (!existing) {
+        res.status(404).json({ error: 'Supervisor not found.' });
+        return;
+      }
+      if (user.role === 'client' && existing.clientId !== user.clientId) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+
+      await db.delete(sessions).where(eq(sessions.supervisorId, supervisorId));
+      await db.delete(supervisors).where(eq(supervisors.id, supervisorId));
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Delete supervisor failed:', error);
+      res.status(500).json({ error: 'Failed to delete supervisor.' });
+    }
+  });
+
+  // --- Supervisor Portal Routes (Strictly Locked to Assigned Principal Party + Factory ONLY) ---
+  app.get('/api/supervisor/factory', requireAuth, requireRole('supervisor'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      if (!user.clientId || !user.clientSiteId || !user.supervisorId) {
+        res.status(403).json({ error: 'Supervisor factory assignment missing.' });
+        return;
+      }
+      const [supRow] = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.id, user.supervisorId))
+        .limit(1);
+      if (!supRow || !supRow.active) {
+        res.status(403).json({ error: 'Supervisor account is inactive.' });
+        return;
+      }
+
+      const record = await getClientWorkspaceRecord(supRow.clientId);
+      if (!record) {
+        res.status(404).json({ error: 'Client workspace not found.' });
+        return;
+      }
+
+      const ws = (record.workspace || {}) as {
+        company?: { name?: string };
+        principalParties?: { id: string; name: string; code: string; pan: string }[];
+        clients?: { id: string; name: string; factoryCode?: string; city?: string; state?: string; principalPartyId?: string }[];
+        employees?: { clientSiteId: string }[];
+      };
+
+      const party = (ws.principalParties || []).find((p) => p.id === supRow.principalPartyId) || null;
+      const factory = (ws.clients || []).find((c) => c.id === supRow.clientSiteId) || null;
+      if (!factory) {
+        res.status(404).json({ error: 'Assigned factory no longer exists in client workspace.' });
+        return;
+      }
+
+      const employees = (ws.employees || []).filter((e) => e.clientSiteId === supRow.clientSiteId);
+
+      res.json({
+        supervisor: {
+          id: supRow.id,
+          name: supRow.name,
+          email: supRow.email,
+          mobile: supRow.mobile,
+        },
+        clientCompanyName: record.client.companyName,
+        party,
+        factory,
+        employees,
+      });
+    } catch (error) {
+      console.error('Supervisor factory load failed:', error);
+      res.status(500).json({ error: 'Failed to load assigned factory.' });
+    }
+  });
+
+  app.post('/api/supervisor/employees', requireAuth, requireRole('supervisor'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      if (!user.clientId || !user.clientSiteId || !user.supervisorId) {
+        res.status(403).json({ error: 'Supervisor factory assignment missing.' });
+        return;
+      }
+      const [supRow] = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.id, user.supervisorId))
+        .limit(1);
+      if (!supRow || !supRow.active) {
+        res.status(403).json({ error: 'Supervisor account is inactive.' });
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const name = cleanStr(body['name'], 120);
+      if (!name) {
+        res.status(400).json({ error: 'Employee name is required.' });
+        return;
+      }
+
+      const validSkills = new Set(['Unskilled', 'Semi-Skilled', 'Skilled', 'Highly Skilled', 'Supervisory']);
+      const skillRaw = cleanStr(body['skillCategory'], 30);
+      const skillCategory = validSkills.has(skillRaw) ? skillRaw : 'Unskilled';
+      const rateType = body['rateType'] === 'Daily' ? 'Daily' : 'Monthly';
+      const doj = cleanStr(body['doj'], 20) || new Date().toISOString().slice(0, 10);
+      const nowIso = new Date().toISOString();
+      const num = (v: unknown) => {
+        const n = Number(v);
+        return Number.isFinite(n) && n >= 0 ? Math.min(n, 10000000) : 0;
+      };
+      const empCodeInput = cleanStr(body['empCode'], 30).toUpperCase();
+      const defaultDoc = { status: 'pending' as const };
+
+      const newEmp = await mutateClientWorkspaceAtomic(supRow.clientId, supRow.email, (ws) => {
+        const existingEmployees = Array.isArray(ws['employees'])
+          ? (ws['employees'] as Record<string, unknown>[])
+          : [];
+        const clientsList = Array.isArray(ws['clients'])
+          ? (ws['clients'] as { id: string; factoryCode?: string }[])
+          : [];
+        const factory = clientsList.find((c) => c.id === supRow.clientSiteId);
+        if (!factory) {
+          throw new Error('FACTORY_NOT_FOUND');
+        }
+
+        const prefix =
+          (factory.factoryCode || 'EMP').replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'EMP';
+        const empCode =
+          empCodeInput || `${prefix}-${String(existingEmployees.length + 1).padStart(3, '0')}`;
+
+        if (existingEmployees.some((e) => String(e['empCode'] || '').toUpperCase() === empCode)) {
+          throw new Error(`DUPLICATE_CODE:${empCode}`);
+        }
+
+        const empObj: Record<string, unknown> = {
+          id: `emp-${crypto.randomUUID().slice(0, 8)}`,
+          empCode,
+          name,
+          fatherOrHusbandName: cleanStr(body['fatherOrHusbandName'], 120),
+          gender: body['gender'] === 'Female' ? 'Female' : body['gender'] === 'Other' ? 'Other' : 'Male',
+          dob: cleanStr(body['dob'], 20) || '1995-01-01',
+          mobile: cleanStr(body['mobile'], 20),
+          email: cleanStr(body['email'], 160),
+          presentAddress: cleanStr(body['presentAddress'], 260),
+          permanentAddress: cleanStr(body['permanentAddress'], 260),
+          aadhaar: cleanStr(body['aadhaar'], 20).replace(/\s+/g, ''),
+          pan: cleanStr(body['pan'], 15).toUpperCase(),
+          uan: cleanStr(body['uan'], 20),
+          esicIp: cleanStr(body['esicIp'], 25),
+          bankName: cleanStr(body['bankName'], 80),
+          bankAccount: cleanStr(body['bankAccount'], 40),
+          ifsc: cleanStr(body['ifsc'], 20).toUpperCase(),
+          // Server strictly locks clientSiteId to supervisor's assigned factory
+          clientSiteId: supRow.clientSiteId,
+          department: cleanStr(body['department'], 80) || 'Production',
+          designation: cleanStr(body['designation'], 80) || 'Helper',
+          skillCategory,
+          rateType,
+          basicRate: num(body['basicRate']),
+          daRate: num(body['daRate']),
+          hraRate: num(body['hraRate']),
+          conveyanceRate: num(body['conveyanceRate']),
+          otherAllowanceRate: num(body['otherAllowanceRate']),
+          doj,
+          status: 'Active',
+          addedBySupervisorId: supRow.id,
+          addedBySupervisorName: supRow.name,
+          employmentHistory: [
+            {
+              action: 'joined',
+              date: doj,
+              remarks: `Added by Supervisor (${supRow.name})`,
+              byName: supRow.name,
+              byRole: 'supervisor',
+              timestamp: nowIso,
+            },
+          ],
+          nomineeName: cleanStr(body['nomineeName'], 120),
+          nomineeRelation: cleanStr(body['nomineeRelation'], 40),
+          emergencyContact: cleanStr(body['emergencyContact'], 20),
+          statutory: {
+            pfMode: 'capped',
+            pfEmployeeRate: 12,
+            esicMode: 'capped',
+            lwfEnabled: true,
+            bonusPercent: 8.33,
+            gratuityEnabled: false,
+            overtimeMultiplier: 2,
+          },
+          documents: {
+            aadhaar: defaultDoc,
+            pan: defaultDoc,
+            bankProof: defaultDoc,
+            photo: defaultDoc,
+            qualification: defaultDoc,
+            policeVerification: defaultDoc,
+            medicalFitness: defaultDoc,
+            signedForm11: defaultDoc,
+          },
+        };
+
+        return {
+          nextWorkspace: {
+            ...ws,
+            employees: [empObj, ...existingEmployees],
+          },
+          result: empObj,
+          upsertEmployee: empObj,
+          auditEvent: {
+            clientSiteId: supRow.clientSiteId,
+            employeeId: String(empObj['id']),
+            empCode,
+            action: 'joined',
+            eventDate: doj,
+            remarks: `Added by Supervisor (${supRow.name})`,
+            actorName: supRow.name,
+            actorRole: 'supervisor',
+          },
+        };
+      });
+
+      res.status(201).json({ ok: true, employee: newEmp });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : '';
+      if (msg === 'FACTORY_NOT_FOUND') {
+        res.status(404).json({ error: 'Assigned factory not found.' });
+        return;
+      }
+      if (msg.startsWith('DUPLICATE_CODE:')) {
+        res.status(409).json({ error: `Employee code "${msg.slice(15)}" already exists.` });
+        return;
+      }
+      console.error('Supervisor add employee failed:', error);
+      res.status(500).json({ error: 'Failed to add employee.' });
+    }
+  });
+
+  app.patch('/api/supervisor/employees/:empId/status', requireAuth, requireRole('supervisor'), async (req: AuthRequest, res) => {
+    try {
+      const user = req.authUser!;
+      const empId = cleanStr(req.params['empId'], 60);
+      const action = cleanStr(req.body?.action, 20); // 'rejoin' | 'unrejoin'
+      const date = cleanStr(req.body?.date, 20) || new Date().toISOString().slice(0, 10);
+      const remarks = cleanStr(req.body?.remarks, 240);
+
+      if (action !== 'rejoin' && action !== 'unrejoin') {
+        res.status(400).json({ error: 'Action must be "rejoin" or "unrejoin".' });
+        return;
+      }
+
+      const [supRow] = await db
+        .select()
+        .from(supervisors)
+        .where(eq(supervisors.id, user.supervisorId || ''))
+        .limit(1);
+      if (!supRow || !supRow.active) {
+        res.status(403).json({ error: 'Supervisor account is inactive.' });
+        return;
+      }
+
+      const updatedEmp = await mutateClientWorkspaceAtomic(supRow.clientId, supRow.email, (ws) => {
+        const existingEmployees = Array.isArray(ws['employees'])
+          ? (ws['employees'] as Record<string, unknown>[])
+          : [];
+
+        const idx = existingEmployees.findIndex(
+          (e) => e['id'] === empId && e['clientSiteId'] === supRow.clientSiteId
+        );
+        if (idx === -1) {
+          throw new Error('EMPLOYEE_NOT_FOUND');
+        }
+
+        const prevEmp = existingEmployees[idx];
+        const prevHist = Array.isArray(prevEmp['employmentHistory'])
+          ? (prevEmp['employmentHistory'] as Record<string, unknown>[])
+          : [];
+        const nowIso = new Date().toISOString();
+
+        const nextEmp: Record<string, unknown> =
+          action === 'unrejoin'
+            ? {
+                ...prevEmp,
+                status: 'Exited',
+                doe: date,
+                employmentHistory: [
+                  ...prevHist,
+                  {
+                    action: 'exited',
+                    date,
+                    remarks: remarks || 'Marked Unrejoin / Exit by supervisor',
+                    byName: supRow.name,
+                    byRole: 'supervisor',
+                    timestamp: nowIso,
+                  },
+                ],
+              }
+            : {
+                ...prevEmp,
+                status: 'Active',
+                rejoinDate: date,
+                doe: undefined,
+                employmentHistory: [
+                  ...prevHist,
+                  {
+                    action: 'rejoined',
+                    date,
+                    remarks: remarks || 'Rejoined by supervisor',
+                    byName: supRow.name,
+                    byRole: 'supervisor',
+                    timestamp: nowIso,
+                  },
+                ],
+              };
+
+        const nextEmployees = [...existingEmployees];
+        nextEmployees[idx] = nextEmp;
+
+        return {
+          nextWorkspace: { ...ws, employees: nextEmployees },
+          result: nextEmp,
+          upsertEmployee: nextEmp,
+          auditEvent: {
+            clientSiteId: supRow.clientSiteId,
+            employeeId: empId,
+            empCode: String(prevEmp['empCode'] || ''),
+            action: action === 'unrejoin' ? 'exited' : 'rejoined',
+            eventDate: date,
+            remarks: remarks || (action === 'unrejoin' ? 'Marked Unrejoin / Exit by supervisor' : 'Rejoined by supervisor'),
+            actorName: supRow.name,
+            actorRole: 'supervisor',
+          },
+        };
+      });
+
+      res.json({ ok: true, employee: updatedEmp });
+    } catch (error) {
+      if (error instanceof Error && error.message === 'EMPLOYEE_NOT_FOUND') {
+        res.status(404).json({ error: 'Employee not found in your assigned factory.' });
+        return;
+      }
+      console.error('Supervisor employee rejoin/unrejoin failed:', error);
+      res.status(500).json({ error: 'Failed to update employee status.' });
+    }
+  });
+
+  // Periodic cleanup of expired OTPs & sessions so tables stay compact at scale
+  const cleanupTimer = setInterval(() => {
+    pruneExpiredAuthRecords().catch(() => {
+      // non-fatal background maintenance
+    });
+  }, 15 * 60 * 1000);
+  cleanupTimer.unref();
+
   const isProd = process.env['NODE_ENV'] === 'production';
   if (!isProd) {
     const vite = await createViteServer({
@@ -1191,7 +1768,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`PaySetu Compliance server running on http://localhost:${PORT}`);
     console.log(
       HAS_SMTP
@@ -1199,6 +1776,22 @@ async function startServer() {
         : 'Email OTP delivery: Preview mode (configure SMTP_* in Secrets for live email OTP)'
     );
   });
+
+  // Graceful shutdown for Cloud Run rolling deploys / horizontal autoscaling
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down gracefully...`);
+    clearInterval(cleanupTimer);
+    server.close(async () => {
+      try {
+        await createPool().end();
+      } catch {
+        // ignore pool close errors
+      }
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

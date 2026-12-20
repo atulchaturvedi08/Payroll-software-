@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -8,10 +8,13 @@ import {
   Plus,
   Search,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
 import type { ClientSite, PrincipalParty } from '../../types/payroll';
+import type { SupervisorAccount } from '../../types/saas';
+import { apiFetch } from '../../utils/api';
 import { PageHeader } from '../ui/PageHeader';
 
 const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
@@ -19,6 +22,8 @@ const PAN_REGEX = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 export const SitesAndPartiesView: React.FC = () => {
   const {
     state,
+    workspaceMode,
+    targetClientId,
     upsertPrincipalParty,
     deletePrincipalParty,
     upsertClient,
@@ -35,6 +40,85 @@ export const SitesAndPartiesView: React.FC = () => {
   const [showAddParty, setShowAddParty] = useState(false);
   const [showAddSite, setShowAddSite] = useState(false);
   const [partyError, setPartyError] = useState<string | null>(null);
+
+  // Supervisors linked to this client's factories
+  const [supervisors, setSupervisors] = useState<SupervisorAccount[]>([]);
+  const [supFormSiteId, setSupFormSiteId] = useState<string>('');
+  const [supForm, setSupForm] = useState({ name: '', email: '', mobile: '' });
+  const [supBusy, setSupBusy] = useState(false);
+  const [supError, setSupError] = useState<string | null>(null);
+
+  const loadSupervisors = useCallback(async () => {
+    try {
+      const qs =
+        workspaceMode === 'super_admin'
+          ? `?clientId=${encodeURIComponent(targetClientId)}`
+          : '';
+      const res = await apiFetch<{ supervisors: SupervisorAccount[] }>(`/api/supervisors${qs}`);
+      setSupervisors(res.supervisors || []);
+    } catch {
+      // ignore if offline briefly
+    }
+  }, [workspaceMode, targetClientId]);
+
+  useEffect(() => {
+    loadSupervisors();
+  }, [loadSupervisors]);
+
+  const handleCreateSupervisor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSupError(null);
+    const site = state.clients.find((c) => c.id === supFormSiteId);
+    if (!site || !site.principalPartyId) {
+      setSupError('Select a factory linked to a Principal Party.');
+      return;
+    }
+    setSupBusy(true);
+    try {
+      const res = await apiFetch<{ supervisor: SupervisorAccount }>('/api/supervisors', {
+        method: 'POST',
+        body: JSON.stringify({
+          clientId: targetClientId,
+          principalPartyId: site.principalPartyId,
+          clientSiteId: site.id,
+          name: supForm.name.trim(),
+          email: supForm.email.trim().toLowerCase(),
+          mobile: supForm.mobile.trim(),
+        }),
+      });
+      setSupervisors((prev) => [res.supervisor, ...prev]);
+      setSupForm({ name: '', email: '', mobile: '' });
+      setSupFormSiteId('');
+      notify(`Supervisor ${res.supervisor.name} added! They can sign in with Email OTP using ${res.supervisor.email}.`);
+    } catch (err) {
+      setSupError(err instanceof Error ? err.message : 'Failed to create supervisor.');
+    } finally {
+      setSupBusy(false);
+    }
+  };
+
+  const handleToggleSupervisor = async (sup: SupervisorAccount) => {
+    try {
+      const res = await apiFetch<{ supervisor: SupervisorAccount }>(`/api/supervisors/${encodeURIComponent(sup.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ active: !sup.active }),
+      });
+      setSupervisors((prev) => prev.map((s) => (s.id === sup.id ? res.supervisor : s)));
+      notify(`${sup.name} ${res.supervisor.active ? 'activated' : 'deactivated'}.`, 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not update supervisor.', 'error');
+    }
+  };
+
+  const handleDeleteSupervisor = async (sup: SupervisorAccount) => {
+    try {
+      await apiFetch(`/api/supervisors/${encodeURIComponent(sup.id)}`, { method: 'DELETE' });
+      setSupervisors((prev) => prev.filter((s) => s.id !== sup.id));
+      notify(`Removed supervisor ${sup.name}.`, 'info');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not remove supervisor.', 'error');
+    }
+  };
 
   // Add Principal Party Form
   const [partyForm, setPartyForm] = useState<PrincipalParty>({
@@ -560,27 +644,196 @@ export const SitesAndPartiesView: React.FC = () => {
                           <Users className="h-3.5 w-3.5 text-slate-400" />
                           {empCount} staff
                         </span>
+                        <span className="inline-flex items-center gap-1 font-medium tabular-nums">
+                          <UserCheck className="h-3.5 w-3.5 text-blue-900" />
+                          {supervisors.filter((s) => s.clientSiteId === site.id && s.active).length} sup.
+                        </span>
                         <span>{site.city}, {site.state}</span>
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => selectSiteAndEnter(site.id)}
-                      className={`mt-4 inline-flex w-full items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold ${
-                        isActive
-                          ? 'bg-emerald-700 text-white hover:bg-emerald-800'
-                          : 'bg-blue-900 text-white hover:bg-blue-800'
-                      }`}
-                    >
-                      Open in Employee Master
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="mt-4 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSupFormSiteId(site.id);
+                          setSupError(null);
+                        }}
+                        className="inline-flex items-center justify-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        title="Assign a supervisor to this factory"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Sup.
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => selectSiteAndEnter(site.id)}
+                        className={`inline-flex flex-1 items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold ${
+                          isActive
+                            ? 'bg-emerald-700 text-white hover:bg-emerald-800'
+                            : 'bg-blue-900 text-white hover:bg-blue-800'
+                        }`}
+                      >
+                        Open in Employee Master
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
             </div>
           )}
+
+          {/* STEP 3: FACTORY SUPERVISORS */}
+          <div className="mt-6 rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  3. Factory Supervisors ({supervisors.filter((s) => !selectedParty || s.principalPartyId === selectedParty.id).length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Supervisors sign in via Email OTP and can add, rejoin, or unrejoin employees strictly inside their assigned factory.
+                </p>
+              </div>
+              {state.clients.length > 0 && !supFormSiteId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fallback = matchingSites[0] || state.clients[0];
+                    if (fallback) setSupFormSiteId(fallback.id);
+                    setSupError(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-blue-900 bg-white px-3 py-1.5 text-xs font-semibold text-blue-900 hover:bg-blue-50"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Supervisor
+                </button>
+              )}
+            </div>
+
+            {supFormSiteId && (
+              <form
+                onSubmit={handleCreateSupervisor}
+                className="rounded-md border border-blue-200 bg-blue-50/40 p-3.5 space-y-2.5"
+              >
+                <div className="text-xs font-bold text-blue-950">
+                  Assign Supervisor to Factory
+                </div>
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <select
+                    required
+                    value={supFormSiteId}
+                    onChange={(e) => setSupFormSiteId(e.target.value)}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs sm:col-span-2 focus:border-blue-900 focus:outline-none"
+                  >
+                    {state.clients.map((c) => {
+                      const p = state.principalParties.find((x) => x.id === c.principalPartyId);
+                      return (
+                        <option key={c.id} value={c.id}>
+                          {p ? `${p.name} → ` : ''}{c.factoryCode ? `[${c.factoryCode}] ` : ''}{c.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <input
+                    required
+                    placeholder="Supervisor Full Name *"
+                    value={supForm.name}
+                    onChange={(e) => setSupForm({ ...supForm, name: e.target.value })}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-900 focus:outline-none"
+                  />
+                  <input
+                    required
+                    type="email"
+                    placeholder="Login Email (for OTP / Google) *"
+                    value={supForm.email}
+                    onChange={(e) => setSupForm({ ...supForm, email: e.target.value })}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs focus:border-blue-900 focus:outline-none"
+                  />
+                  <input
+                    placeholder="Mobile Number"
+                    value={supForm.mobile}
+                    onChange={(e) => setSupForm({ ...supForm, mobile: e.target.value })}
+                    className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs focus:border-blue-900 focus:outline-none"
+                  />
+                </div>
+                {supError && (
+                  <div className="rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs text-red-700">
+                    {supError}
+                  </div>
+                )}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSupFormSiteId('');
+                      setSupError(null);
+                    }}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={supBusy}
+                    className="rounded-md bg-blue-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    {supBusy ? 'Saving...' : 'Save Supervisor'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {supervisors.filter((s) => !selectedParty || s.principalPartyId === selectedParty.id).length === 0 ? (
+              <div className="py-4 text-center text-xs text-slate-400">
+                No supervisors assigned yet. Click "+ Sup." on any factory card above.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 rounded-md border border-slate-200">
+                {supervisors
+                  .filter((s) => !selectedParty || s.principalPartyId === selectedParty.id)
+                  .map((sup) => {
+                    const site = state.clients.find((c) => c.id === sup.clientSiteId);
+                    return (
+                      <div key={sup.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-slate-900">{sup.name}</span>
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                sup.active
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : 'bg-slate-100 text-slate-500'
+                              }`}
+                            >
+                              {sup.active ? 'Active' : 'Inactive'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500">
+                            {sup.email} {sup.mobile ? `· ${sup.mobile}` : ''} · Factory: {site?.factoryCode ? `[${site.factoryCode}] ` : ''}{site?.name || sup.clientSiteId}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleSupervisor(sup)}
+                            className="rounded border border-slate-300 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            {sup.active ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSupervisor(sup)}
+                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                            title="Delete supervisor"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
         </section>
       </div>
     </div>

@@ -1093,3 +1093,54 @@ export function exportBonusSheetExcel(
   XLSX.utils.book_append_sheet(wb, ws, 'Bonus Sheet');
   downloadWorkbook(wb, `Bonus_Sheet_${monthKey}.xlsx`);
 }
+
+export function exportStateCompliancePackExcel(
+  stateName: string,
+  stateCode: string,
+  authority: string,
+  company: CompanyProfile,
+  siteName: string,
+  monthKey: string,
+  forms: { sheetName: string; title: string; subtitle: string; headers: string[]; rows: (string | number)[][] }[]
+) {
+  const wb = XLSX.utils.book_new();
+  const usedNames = new Set<string>();
+
+  // Index / Cover sheet
+  const indexAoa: (string | number)[][] = [
+    [`${company.name} — ${stateName.toUpperCase()} STATUTORY COMPLIANCE PACK`],
+    [`Authority: ${authority} | Site: ${siteName} | Wage Period: ${getMonthLabel(monthKey)}`],
+    [`Contractor CLRA Lic: ${company.clraLicenseNo || '—'} | PF: ${company.pfCode || '—'} | ESIC: ${company.esicCode || '—'} | LWF: ${company.lwfRegNo || '—'}`],
+    [],
+    ['Sr', 'Sheet Name', 'Form Title', 'Applicable Rule', 'Rows'],
+    ...forms.map((f, i) => [i + 1, f.sheetName, f.title, f.subtitle, f.rows.length]),
+  ];
+  const indexWs = XLSX.utils.aoa_to_sheet(indexAoa);
+  setAutoColWidths(indexWs, indexAoa);
+  XLSX.utils.book_append_sheet(wb, indexWs, 'Index');
+  usedNames.add('Index');
+
+  for (const f of forms) {
+    const aoa: (string | number)[][] = [
+      [f.title],
+      [f.subtitle],
+      [`Contractor: ${company.name} | Site: ${siteName} | Month: ${getMonthLabel(monthKey)}`],
+      [],
+      f.headers,
+      ...f.rows,
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    setAutoColWidths(ws, aoa);
+    const base = f.sheetName.replace(/[:\\/?*[\]]/g, ' ').slice(0, 31).trim() || 'Form';
+    let name = base;
+    let suffix = 2;
+    while (usedNames.has(name)) {
+      name = `${base.slice(0, 27)}_${suffix++}`;
+    }
+    usedNames.add(name);
+    XLSX.utils.book_append_sheet(wb, ws, name);
+  }
+
+  downloadWorkbook(wb, `${stateCode}_Compliance_Pack_${monthKey}.xlsx`);
+}
+

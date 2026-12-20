@@ -893,12 +893,13 @@ export function exportComplianceFormPdf(
 ) {
   const doc = new jsPDF({ orientation, unit: 'mm', format: 'a4' });
   drawPdfHeader(doc, title, subtitle, company);
+  const wide = headers.length > 20;
   autoTable(doc, {
     startY: 34,
-    margin: { left: 7, right: 7 },
+    margin: { left: wide ? 4 : 7, right: wide ? 4 : 7 },
     theme: 'grid',
-    headStyles: { fillColor: [30, 58, 138], fontSize: 6.8 },
-    bodyStyles: { fontSize: 6.6 },
+    headStyles: { fillColor: [30, 58, 138], fontSize: wide ? 4.6 : 6.8, cellPadding: wide ? 0.8 : 1.5 },
+    bodyStyles: { fontSize: wide ? 4.5 : 6.6, cellPadding: wide ? 0.8 : 1.4 },
     head: [headers],
     body: dataRows,
   });
@@ -1137,3 +1138,59 @@ export function exportBonusSheetPdf(
 
   doc.save(`Bonus_Sheet_${monthKey}.pdf`);
 }
+
+export function exportStateCompliancePackPdf(
+  stateName: string,
+  stateCode: string,
+  authority: string,
+  company: CompanyProfile,
+  siteName: string,
+  monthKey: string,
+  forms: { title: string; subtitle: string; headers: string[]; rows: (string | number)[][]; orientation: 'portrait' | 'landscape' }[]
+) {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+
+  // Cover Page
+  drawPdfHeader(
+    doc,
+    `${stateName.toUpperCase()} STATUTORY COMPLIANCE PACK — ${getMonthLabel(monthKey).toUpperCase()}`,
+    `Authority: ${authority} | Site: ${siteName} | Total Forms: ${forms.length}`,
+    company
+  );
+  autoTable(doc, {
+    startY: 36,
+    margin: { left: 10, right: 10 },
+    theme: 'grid',
+    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 8 },
+    bodyStyles: { fontSize: 7.4 },
+    head: [['Sr', 'Compliance Register / Return', 'Applicable Act / Rule', 'Records']],
+    body: forms.map((f, i) => [i + 1, f.title, f.subtitle, f.rows.length]),
+  });
+
+  // Individual Form Pages
+  for (const f of forms) {
+    doc.addPage('a4', f.orientation);
+    const wide = f.headers.length > 20;
+    drawPdfHeader(doc, f.title, `${f.subtitle} | ${siteName} | ${getMonthLabel(monthKey)}`, company);
+    autoTable(doc, {
+      startY: 34,
+      margin: { left: wide ? 4 : 7, right: wide ? 4 : 7 },
+      theme: 'grid',
+      headStyles: {
+        fillColor: [30, 58, 138],
+        textColor: 255,
+        fontSize: wide ? 4.5 : 6.6,
+        cellPadding: wide ? 0.7 : 1.4,
+      },
+      bodyStyles: {
+        fontSize: wide ? 4.4 : 6.3,
+        cellPadding: wide ? 0.7 : 1.3,
+      },
+      head: [f.headers],
+      body: f.rows,
+    });
+  }
+
+  doc.save(`${stateCode}_Compliance_Pack_${monthKey}.pdf`);
+}
+

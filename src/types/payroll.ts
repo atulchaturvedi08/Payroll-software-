@@ -160,13 +160,26 @@ export interface Employee {
   conveyanceRate: number;
   otherAllowanceRate: number;
   doj: string; // YYYY-MM-DD
-  doe?: string; // date of exit
+  doe?: string; // date of exit (unrejoin)
+  rejoinDate?: string; // latest rejoin date
   status: 'Active' | 'Exited' | 'On Leave';
+  employmentHistory?: EmploymentHistoryEvent[];
+  addedBySupervisorId?: string;
+  addedBySupervisorName?: string;
   nomineeName: string;
   nomineeRelation: string;
   emergencyContact: string;
   statutory: StatutoryConfig;
   documents: Record<DocumentKey, DocumentRecord>;
+}
+
+export interface EmploymentHistoryEvent {
+  action: 'joined' | 'exited' | 'rejoined';
+  date: string; // YYYY-MM-DD
+  remarks?: string;
+  byName?: string;
+  byRole?: string;
+  timestamp: string;
 }
 
 export interface AttendanceRecord {

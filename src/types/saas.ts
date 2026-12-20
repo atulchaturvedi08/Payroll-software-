@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'client' | 'ops_support';
+export type UserRole = 'super_admin' | 'client' | 'ops_support' | 'supervisor';
 
 export type ClientType =
   | 'Manpower Contractor'
@@ -93,6 +93,18 @@ export interface OpsMember {
   createdAt: string;
 }
 
+export interface SupervisorAccount {
+  id: string;
+  clientId: string;
+  principalPartyId: string;
+  clientSiteId: string;
+  name: string;
+  email: string;
+  mobile: string;
+  active: boolean;
+  createdAt: string;
+}
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -100,6 +112,9 @@ export interface AuthUser {
   role: UserRole;
   clientId?: string;
   opsId?: string;
+  supervisorId?: string;
+  principalPartyId?: string;
+  clientSiteId?: string;
 }
 
 export interface AdminOverviewResponse {

@@ -1,12 +1,16 @@
 import type { ClientAccount, KycDocType, OpsMember, PlanDef } from '../types/saas.ts';
-import { eq, desc, inArray } from 'drizzle-orm';
+import { eq, desc, inArray, lt, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   clients,
   clientWorkspaces,
+  emailOtps,
+  employeeRecords,
+  employmentEvents,
   kycDocuments,
   opsClientMappings,
   opsMembers,
+  sessions,
   supportNotes,
   users,
 } from './schema.ts';
@@ -372,9 +376,12 @@ export async function upsertUserRecord(params: {
   uid: string;
   email: string;
   name: string;
-  role: 'super_admin' | 'client' | 'ops_support';
+  role: 'super_admin' | 'client' | 'ops_support' | 'supervisor';
   clientId?: string | null;
   opsId?: string | null;
+  supervisorId?: string | null;
+  principalPartyId?: string | null;
+  clientSiteId?: string | null;
 }) {
   try {
     const normalizedEmail = params.email.trim().toLowerCase();
@@ -392,6 +399,9 @@ export async function upsertUserRecord(params: {
           role: params.role,
           clientId: params.clientId ?? null,
           opsId: params.opsId ?? null,
+          supervisorId: params.supervisorId ?? null,
+          principalPartyId: params.principalPartyId ?? null,
+          clientSiteId: params.clientSiteId ?? null,
         })
         .where(eq(users.id, existingByEmail[0].id))
         .returning();
@@ -407,6 +417,9 @@ export async function upsertUserRecord(params: {
         role: params.role,
         clientId: params.clientId ?? null,
         opsId: params.opsId ?? null,
+        supervisorId: params.supervisorId ?? null,
+        principalPartyId: params.principalPartyId ?? null,
+        clientSiteId: params.clientSiteId ?? null,
       })
       .onConflictDoUpdate({
         target: users.uid,
@@ -416,6 +429,9 @@ export async function upsertUserRecord(params: {
           role: params.role,
           clientId: params.clientId ?? null,
           opsId: params.opsId ?? null,
+          supervisorId: params.supervisorId ?? null,
+          principalPartyId: params.principalPartyId ?? null,
+          clientSiteId: params.clientSiteId ?? null,
         },
       })
       .returning();
@@ -609,28 +625,210 @@ export async function getClientWorkspaceRecord(clientId: string) {
   };
 }
 
+function computeFixedMonthlyGross(emp: Record<string, unknown>): string {
+  const n = (k: string) => {
+    const v = Number(emp[k]);
+    return Number.isFinite(v) && v >= 0 ? v : 0;
+  };
+  const sum = n('basicRate') + n('daRate') + n('hraRate') + n('conveyanceRate') + n('otherAllowanceRate');
+  const mult = emp['rateType'] === 'Daily' ? 26 : 1;
+  return (sum * mult).toFixed(2);
+}
+
+export async function syncNormalizedEmployees(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  clientId: string,
+  rawEmployees: unknown[]
+) {
+  const seenCodes = new Set<string>();
+  const cleanRows: (typeof employeeRecords.$inferInsert)[] = [];
+  const now = new Date();
+
+  for (const item of rawEmployees) {
+    if (!item || typeof item !== 'object') continue;
+    const emp = item as Record<string, unknown>;
+    const id = String(emp['id'] || '').trim();
+    const clientSiteId = String(emp['clientSiteId'] || '').trim();
+    const empCode = String(emp['empCode'] || '').trim().toUpperCase();
+    const name = String(emp['name'] || '').trim();
+    if (!id || !clientSiteId || !empCode || !name) continue;
+    if (seenCodes.has(empCode)) continue;
+    seenCodes.add(empCode);
+
+    cleanRows.push({
+      id,
+      clientId,
+      clientSiteId,
+      empCode,
+      name,
+      department: String(emp['department'] || 'Production').trim(),
+      designation: String(emp['designation'] || 'Helper').trim(),
+      skillCategory: String(emp['skillCategory'] || 'Unskilled').trim(),
+      status: String(emp['status'] || 'Active').trim(),
+      mobile: String(emp['mobile'] || '').trim(),
+      doj: String(emp['doj'] || '').trim(),
+      doe: emp['doe'] ? String(emp['doe']) : null,
+      rejoinDate: emp['rejoinDate'] ? String(emp['rejoinDate']) : null,
+      fixedMonthlyGross: computeFixedMonthlyGross(emp),
+      addedBySupervisorId: emp['addedBySupervisorId'] ? String(emp['addedBySupervisorId']) : null,
+      payloadJson: emp,
+      updatedAt: now,
+    });
+  }
+
+  for (const row of cleanRows) {
+    await tx
+      .insert(employeeRecords)
+      .values(row)
+      .onConflictDoUpdate({
+        target: employeeRecords.id,
+        set: {
+          clientId: row.clientId,
+          clientSiteId: row.clientSiteId,
+          empCode: row.empCode,
+          name: row.name,
+          department: row.department,
+          designation: row.designation,
+          skillCategory: row.skillCategory,
+          status: row.status,
+          mobile: row.mobile,
+          doj: row.doj,
+          doe: row.doe,
+          rejoinDate: row.rejoinDate,
+          fixedMonthlyGross: row.fixedMonthlyGross,
+          addedBySupervisorId: row.addedBySupervisorId,
+          payloadJson: row.payloadJson,
+          updatedAt: now,
+        },
+      });
+  }
+}
+
 export async function saveClientWorkspaceRecord(
   clientId: string,
   stateJson: unknown,
   updatedByEmail: string
 ) {
-  const [saved] = await db
-    .insert(clientWorkspaces)
-    .values({
-      clientId,
-      stateJson,
-      updatedByEmail,
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: clientWorkspaces.clientId,
-      set: {
+  return db.transaction(async (tx) => {
+    const [saved] = await tx
+      .insert(clientWorkspaces)
+      .values({
+        clientId,
         stateJson,
+        version: 1,
         updatedByEmail,
         updatedAt: new Date(),
-      },
-    })
-    .returning();
+      })
+      .onConflictDoUpdate({
+        target: clientWorkspaces.clientId,
+        set: {
+          stateJson,
+          version: sql`${clientWorkspaces.version} + 1`,
+          updatedByEmail,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
 
-  return saved;
+    const wsObj = (stateJson || {}) as Record<string, unknown>;
+    if (Array.isArray(wsObj['employees'])) {
+      await syncNormalizedEmployees(tx, clientId, wsObj['employees']);
+    }
+    return saved;
+  });
+}
+
+/**
+ * Race-free atomic workspace mutation using PostgreSQL row-level locking (SELECT ... FOR UPDATE).
+ * Prevents lost updates when multiple supervisors/admins add or rejoin employees simultaneously.
+ */
+export async function mutateClientWorkspaceAtomic<T>(
+  clientId: string,
+  updatedByEmail: string,
+  mutator: (ws: Record<string, unknown>, clientRow: typeof clients.$inferSelect) => {
+    nextWorkspace: Record<string, unknown>;
+    result: T;
+    upsertEmployee?: Record<string, unknown>;
+    auditEvent?: {
+      clientSiteId: string;
+      employeeId: string;
+      empCode: string;
+      action: 'joined' | 'exited' | 'rejoined';
+      eventDate: string;
+      remarks: string;
+      actorName: string;
+      actorRole: string;
+    };
+  }
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    const [clientRow] = await tx
+      .select()
+      .from(clients)
+      .where(eq(clients.id, clientId))
+      .limit(1);
+
+    if (!clientRow) {
+      throw new Error('CLIENT_NOT_FOUND');
+    }
+
+    // Ensure row exists before taking FOR UPDATE lock
+    await tx
+      .insert(clientWorkspaces)
+      .values({
+        clientId,
+        stateJson: buildBlankWorkspaceForClient(clientRow),
+        version: 1,
+        updatedByEmail,
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
+
+    const [locked] = await tx
+      .select()
+      .from(clientWorkspaces)
+      .where(eq(clientWorkspaces.clientId, clientId))
+      .for('update');
+
+    const currentWs = (locked?.stateJson || {}) as Record<string, unknown>;
+    const { nextWorkspace, result, upsertEmployee, auditEvent } = mutator(currentWs, clientRow);
+
+    await tx
+      .update(clientWorkspaces)
+      .set({
+        stateJson: nextWorkspace,
+        version: sql`${clientWorkspaces.version} + 1`,
+        updatedByEmail,
+        updatedAt: new Date(),
+      })
+      .where(eq(clientWorkspaces.clientId, clientId));
+
+    if (upsertEmployee) {
+      await syncNormalizedEmployees(tx, clientId, [upsertEmployee]);
+    }
+    if (auditEvent) {
+      await tx.insert(employmentEvents).values({
+        clientId,
+        clientSiteId: auditEvent.clientSiteId,
+        employeeId: auditEvent.employeeId,
+        empCode: auditEvent.empCode,
+        action: auditEvent.action,
+        eventDate: auditEvent.eventDate,
+        remarks: auditEvent.remarks,
+        actorName: auditEvent.actorName,
+        actorRole: auditEvent.actorRole,
+      });
+    }
+
+    return result;
+  });
+}
+
+export async function pruneExpiredAuthRecords(): Promise<{ deletedSessions: number; deletedOtps: number }> {
+  const now = new Date();
+  const [delSess, delOtps] = await Promise.all([
+    db.delete(sessions).where(lt(sessions.expiresAt, now)).returning({ id: sessions.tokenHash }),
+    db.delete(emailOtps).where(lt(emailOtps.expiresAt, now)).returning({ id: emailOtps.id }),
+  ]);
+  return { deletedSessions: delSess.length, deletedOtps: delOtps.length };
 }

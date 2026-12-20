@@ -60,9 +60,12 @@ interface PayrollContextValue {
   departments: string[];
   activeChallanMeta: ChallanMeta;
   isSampleEligible: boolean;
+  workspaceMode: 'client' | 'super_admin';
+  targetClientId: string;
   addEmployee: (emp: Employee) => void;
   bulkAddEmployees: (emps: Employee[]) => void;
   updateEmployee: (emp: Employee) => void;
+  updateEmployeeJoinStatus: (empId: string, action: 'rejoin' | 'unrejoin', date: string, remarks: string) => void;
   deleteEmployee: (empId: string) => void;
   updateAttendance: (employeeId: string, patch: Partial<AttendanceRecord>) => void;
   bulkUpdateAttendance: (patches: Record<string, Partial<AttendanceRecord>>) => void;
@@ -333,6 +336,63 @@ export const PayrollProvider: React.FC<PayrollProviderProps> = ({
       employees: prev.employees.map((e) => (e.id === emp.id ? emp : e)),
     }));
     notify(`Updated ${emp.name} (${emp.empCode}).`);
+  };
+
+  const updateEmployeeJoinStatus = (
+    empId: string,
+    action: 'rejoin' | 'unrejoin',
+    date: string,
+    remarks: string
+  ) => {
+    const nowIso = new Date().toISOString();
+    updateState((prev) => ({
+      ...prev,
+      employees: prev.employees.map((e) => {
+        if (e.id !== empId) return e;
+        const prevHist = e.employmentHistory || [];
+        if (action === 'unrejoin') {
+          return {
+            ...e,
+            status: 'Exited',
+            doe: date,
+            employmentHistory: [
+              ...prevHist,
+              {
+                action: 'exited',
+                date,
+                remarks: remarks || 'Marked Unrejoin / Exit',
+                byName: prev.company.signatoryName || 'Client Admin',
+                byRole: mode,
+                timestamp: nowIso,
+              },
+            ],
+          };
+        }
+        return {
+          ...e,
+          status: 'Active',
+          rejoinDate: date,
+          doe: undefined,
+          employmentHistory: [
+            ...prevHist,
+            {
+              action: 'rejoined',
+              date,
+              remarks: remarks || 'Rejoined employee',
+              byName: prev.company.signatoryName || 'Client Admin',
+              byRole: mode,
+              timestamp: nowIso,
+            },
+          ],
+        };
+      }),
+    }));
+    notify(
+      action === 'rejoin'
+        ? `Employee marked as Rejoined on ${date}.`
+        : `Employee marked as Unrejoin / Exited on ${date}.`,
+      action === 'rejoin' ? 'success' : 'info'
+    );
   };
 
   const deleteEmployee = (empId: string) => {
@@ -611,9 +671,12 @@ export const PayrollProvider: React.FC<PayrollProviderProps> = ({
         departments,
         activeChallanMeta,
         isSampleEligible,
+        workspaceMode: mode,
+        targetClientId,
         addEmployee,
         bulkAddEmployees,
         updateEmployee,
+        updateEmployeeJoinStatus,
         deleteEmployee,
         updateAttendance,
         bulkUpdateAttendance,

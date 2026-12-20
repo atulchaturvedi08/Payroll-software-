@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
-import { sessions, clients, opsMembers } from '../db/schema.ts';
+import { sessions, clients, opsMembers, supervisors } from '../db/schema.ts';
 import type { AuthUser, UserRole } from '../types/saas.ts';
 
 export interface AuthRequest extends Request {
@@ -68,6 +68,25 @@ export async function resolveUserByEmail(emailRaw: string): Promise<AuthUser | n
       };
     }
 
+    const [sup] = await db
+      .select()
+      .from(supervisors)
+      .where(eq(supervisors.email, email))
+      .limit(1);
+
+    if (sup && sup.active) {
+      return {
+        id: sup.id,
+        email: sup.email,
+        name: sup.name,
+        role: 'supervisor',
+        clientId: sup.clientId,
+        supervisorId: sup.id,
+        principalPartyId: sup.principalPartyId,
+        clientSiteId: sup.clientSiteId,
+      };
+    }
+
     return null;
   } catch (error) {
     console.error('Database user lookup failed:', error);
@@ -108,12 +127,15 @@ export const requireAuth = async (
         return;
       }
       req.authUser = {
-        id: sess.clientId || sess.opsId || `usr-${sess.userId}`,
+        id: sess.supervisorId || sess.clientId || sess.opsId || `usr-${sess.userId}`,
         email: sess.email,
         name: sess.name,
         role: sess.role as UserRole,
         clientId: sess.clientId || undefined,
         opsId: sess.opsId || undefined,
+        supervisorId: sess.supervisorId || undefined,
+        principalPartyId: sess.principalPartyId || undefined,
+        clientSiteId: sess.clientSiteId || undefined,
       };
       req.authTokenHash = tokenHash;
       next();

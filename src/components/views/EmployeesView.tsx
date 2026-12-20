@@ -6,12 +6,16 @@ import {
   Pencil,
   FileCheck2,
   Trash2,
+  RotateCcw,
+  UserX,
 } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
+import type { Employee } from '../../types/payroll';
 import { formatDateIN, formatINR } from '../../utils/formatters';
 import { exportEmployeesExcel } from '../../utils/excelExport';
 import { PageHeader } from '../ui/PageHeader';
 import { BulkOnboardingModal } from '../modals/BulkOnboardingModal';
+import { EmployeeJoinStatusModal } from '../modals/EmployeeJoinStatusModal';
 
 export const EmployeesView: React.FC = () => {
   const {
@@ -20,6 +24,7 @@ export const EmployeesView: React.FC = () => {
     departments,
     setRoute,
     setOnboardingFocusId,
+    updateEmployeeJoinStatus,
     deleteEmployee,
     notify,
   } = usePayroll();
@@ -29,6 +34,7 @@ export const EmployeesView: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showBulkModal, setShowBulkModal] = useState(false);
+  const [joinModal, setJoinModal] = useState<{ employee: Employee; mode: 'rejoin' | 'unrejoin' } | null>(null);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -169,7 +175,19 @@ export const EmployeesView: React.FC = () => {
                   return (
                     <tr key={emp.id} className="hover:bg-slate-50/80 transition-colors">
                       <td className="px-4 py-3">
-                        <div className="font-semibold text-slate-900">{emp.name}</div>
+                        <div className="font-semibold text-slate-900">
+                          {emp.name}{' '}
+                          {emp.status === 'Exited' && (
+                            <span className="ml-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Unrejoined
+                            </span>
+                          )}
+                          {emp.status === 'Active' && emp.rejoinDate && (
+                            <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                              Rejoined
+                            </span>
+                          )}
+                        </div>
                         <div className="font-mono text-xs text-slate-500">
                           {emp.empCode}
                           {(() => {
@@ -178,6 +196,11 @@ export const EmployeesView: React.FC = () => {
                           })()}
                           {emp.mobile ? ` · ${emp.mobile}` : ''}
                         </div>
+                        {emp.addedBySupervisorName && (
+                          <div className="mt-0.5 text-[10.5px] text-blue-900">
+                            Added by Supervisor: {emp.addedBySupervisorName}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <div className="font-medium text-slate-800">{emp.department}</div>
@@ -188,6 +211,16 @@ export const EmployeesView: React.FC = () => {
                         <div className="font-mono text-xs text-slate-500">
                           DOJ {formatDateIN(emp.doj)}
                         </div>
+                        {emp.doe && (
+                          <div className="font-mono text-[10.5px] text-amber-700">
+                            Exit {formatDateIN(emp.doe)}
+                          </div>
+                        )}
+                        {!emp.doe && emp.rejoinDate && (
+                          <div className="font-mono text-[10.5px] text-emerald-700">
+                            Rejoin {formatDateIN(emp.rejoinDate)}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3 text-right">
                         <div className="font-mono font-semibold tabular-nums text-slate-900">
@@ -246,6 +279,23 @@ export const EmployeesView: React.FC = () => {
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1">
+                            {emp.status === 'Exited' ? (
+                              <button
+                                onClick={() => setJoinModal({ employee: emp, mode: 'rejoin' })}
+                                title="Rejoin employee"
+                                className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                <RotateCcw className="h-3 w-3" /> Rejoin
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setJoinModal({ employee: emp, mode: 'unrejoin' })}
+                                title="Unrejoin / Exit employee"
+                                className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+                              >
+                                <UserX className="h-3 w-3" /> Unrejoin
+                              </button>
+                            )}
                             <button
                               onClick={() => handleOpenDocs(emp.id)}
                               title="Edit profile & statutory rules"
@@ -279,6 +329,16 @@ export const EmployeesView: React.FC = () => {
         </div>
       </div>
       {showBulkModal && <BulkOnboardingModal onClose={() => setShowBulkModal(false)} />}
+      {joinModal && (
+        <EmployeeJoinStatusModal
+          employee={joinModal.employee}
+          mode={joinModal.mode}
+          onClose={() => setJoinModal(null)}
+          onConfirm={(action, date, remarks) =>
+            updateEmployeeJoinStatus(joinModal.employee.id, action, date, remarks)
+          }
+        />
+      )}
     </div>
   );
 };
