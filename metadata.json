@@ -1,0 +1,6 @@
+{
+  "name": "PaySetu Compliance",
+  "description": "Indian manpower contractor payroll, employee onboarding, joining documents, PF/ESIC/LWF challans, Haryana & Central Government statutory forms, multi-layout salary slips (1/2/3/4 per page), 8-per-page wages sheets, summaries, and GST tax invoicing with PDF and Excel downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
