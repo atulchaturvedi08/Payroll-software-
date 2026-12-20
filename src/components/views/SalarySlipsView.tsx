@@ -60,7 +60,8 @@ export const SalarySlipsView: React.FC = () => {
       filteredRows,
       state.company,
       activeClient?.name || 'All Client Sites',
-      state.selectedMonth
+      state.selectedMonth,
+      state.payrollHeaders
     );
     notify('Downloaded Salary Slip summary Excel.');
   };
@@ -264,21 +265,40 @@ export const SalarySlipsView: React.FC = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
-                            {[
-                              ['Basic Wages', row.earnedBasic, 'EPF Employee (12%)', row.pfEmployee],
-                              ['Dearness Allow. (DA)', row.earnedDa, 'ESIC Employee (0.75%)', row.esicEmployee],
-                              ['House Rent Allow. (HRA)', row.earnedHra, 'Haryana LWF (EE)', row.lwfEmployee],
-                              ['Conveyance + Other', row.earnedConveyance + row.earnedOther, 'Salary Advance', row.advance],
-                              [`Overtime (${row.otHours}h)`, row.otAmount, 'Fine / Damage Loss', row.fine + row.damageLoss],
-                              ['Incentive / Arrear', row.incentive + row.arrear, 'TDS / Other Ded.', row.tds + row.otherDeduction],
-                            ].map(([el, ea, dl, da]) => (
-                              <tr key={String(el)}>
-                                <td className={`font-sans text-slate-700 ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{el}</td>
-                                <td className={`border-r border-slate-300 text-right ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{formatNumberIN(Number(ea))}</td>
-                                <td className={`font-sans text-slate-700 ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{dl}</td>
-                                <td className={`text-right ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{formatNumberIN(Number(da))}</td>
-                              </tr>
-                            ))}
+                            {(() => {
+                              const h = state.payrollHeaders;
+                              const earnLines: [string, number][] = [
+                                [h.basic, row.earnedBasic],
+                                [h.da, row.earnedDa],
+                                [h.hra, row.earnedHra],
+                                [`${h.conveyance} + ${h.otherAllowance}`, row.earnedConveyance + row.earnedOther],
+                                [`${h.overtime} (${row.otHours}h)`, row.otAmount],
+                                [`${h.incentive} / ${h.arrear}`, row.incentive + row.arrear],
+                                ...row.customEarnings.map((ce): [string, number] => [ce.label, ce.amount]),
+                              ];
+                              const dedLines: [string, number][] = [
+                                [h.pf, row.pfEmployee],
+                                [h.esic, row.esicEmployee],
+                                [h.lwf, row.lwfEmployee],
+                                [h.advance, row.advance],
+                                [`${h.fine} / ${h.damageLoss}`, row.fine + row.damageLoss],
+                                [`${h.tds} / ${h.otherDeduction}`, row.tds + row.otherDeduction],
+                                ...row.customDeductions.map((cd): [string, number] => [cd.label, cd.amount]),
+                              ];
+                              const maxLen = Math.max(earnLines.length, dedLines.length);
+                              return Array.from({ length: maxLen }, (_, idxLine) => {
+                                const e = earnLines[idxLine];
+                                const d = dedLines[idxLine];
+                                return (
+                                  <tr key={idxLine}>
+                                    <td className={`font-sans text-slate-700 ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{e ? e[0] : ''}</td>
+                                    <td className={`border-r border-slate-300 text-right ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{e ? formatNumberIN(e[1]) : ''}</td>
+                                    <td className={`font-sans text-slate-700 ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{d ? d[0] : ''}</td>
+                                    <td className={`text-right ${isUltra ? 'px-2 py-0.5' : 'px-2.5 py-1'}`}>{d ? formatNumberIN(d[1]) : ''}</td>
+                                  </tr>
+                                );
+                              });
+                            })()}
                           </tbody>
                           <tfoot>
                             <tr className="border-t border-slate-400 bg-slate-100 font-semibold">

@@ -7,6 +7,7 @@ import {
   DepartmentSummaryRow,
   Employee,
   InvoiceSettings,
+  PayrollHeadersConfig,
   RateSummaryRow,
 } from '../types/payroll';
 import {
@@ -38,9 +39,12 @@ function buildSalarySheetAOA(
   rows: ComputedPayrollRow[],
   company: CompanyProfile,
   clientName: string,
-  monthKey: string
+  monthKey: string,
+  headers?: PayrollHeadersConfig
 ): (string | number)[][] {
   const t = aggregatePayrollTotals(rows);
+  const customEarnCols = (headers?.customColumns || []).filter((c) => c.enabled && c.type === 'earning');
+  const customDedCols = (headers?.customColumns || []).filter((c) => c.enabled && c.type === 'deduction');
   const aoa: (string | number)[][] = [
     [company.name],
     [`${company.address}, ${company.city}, ${company.state} - ${company.pincode} | GSTIN: ${company.gstin} | PF: ${company.pfCode} | ESIC: ${company.esicCode}`],
@@ -64,22 +68,25 @@ function buildSalarySheetAOA(
       'NCP Days',
       'OT Hrs',
       'Fixed Gross',
-      'Basic',
-      'DA',
-      'HRA',
-      'Conv.',
-      'Other',
-      'OT Amt',
-      'Incentive',
-      'Arrear',
+      headers?.basic || 'Basic',
+      headers?.da || 'DA',
+      headers?.hra || 'HRA',
+      headers?.conveyance || 'Conv.',
+      headers?.otherAllowance || 'Other',
+      headers?.overtime || 'OT Amt',
+      headers?.incentive || 'Incentive',
+      headers?.arrear || 'Arrear',
+      ...customEarnCols.map((c) => c.label),
       'Gross Wages',
-      'PF (EE)',
-      'ESIC (EE)',
-      'LWF (EE)',
-      'Advance',
-      'Fine',
-      'Damage',
-      'TDS',
+      headers?.pf || 'PF (EE)',
+      headers?.esic || 'ESIC (EE)',
+      headers?.lwf || 'LWF (EE)',
+      headers?.advance || 'Advance',
+      headers?.fine || 'Fine',
+      headers?.damageLoss || 'Damage',
+      headers?.tds || 'TDS',
+      headers?.otherDeduction || 'Other Ded.',
+      ...customDedCols.map((c) => c.label),
       'Total Ded.',
       'Net Payable',
       'PF (ER)',
@@ -92,6 +99,7 @@ function buildSalarySheetAOA(
   ];
 
   rows.forEach((r, i) => {
+    const cv = r.attendance.customValues || {};
     aoa.push([
       i + 1,
       r.employee.empCode,
@@ -118,6 +126,7 @@ function buildSalarySheetAOA(
       r.otAmount,
       r.incentive,
       r.arrear,
+      ...customEarnCols.map((c) => Number(cv[c.id]) || 0),
       r.grossWages,
       r.pfEmployee,
       r.esicEmployee,
@@ -126,6 +135,8 @@ function buildSalarySheetAOA(
       r.fine,
       r.damageLoss,
       r.tds,
+      r.otherDeduction,
+      ...customDedCols.map((c) => Number(cv[c.id]) || 0),
       r.totalDeductions,
       r.netPayable,
       r.pfEmployerTotal,
@@ -163,6 +174,9 @@ function buildSalarySheetAOA(
     t.otAmount,
     t.incentive,
     t.arrear,
+    ...customEarnCols.map((c) =>
+      rows.reduce((s, r) => s + (Number(r.attendance.customValues?.[c.id]) || 0), 0)
+    ),
     t.grossWages,
     t.pfEmployee,
     t.esicEmployee,
@@ -171,6 +185,10 @@ function buildSalarySheetAOA(
     t.fine,
     t.damageLoss,
     t.tds,
+    t.otherDeduction,
+    ...customDedCols.map((c) =>
+      rows.reduce((s, r) => s + (Number(r.attendance.customValues?.[c.id]) || 0), 0)
+    ),
     t.totalDeductions,
     t.netPayable,
     t.pfEmployerTotal,
@@ -519,10 +537,11 @@ export function exportSalarySheetExcel(
   rows: ComputedPayrollRow[],
   company: CompanyProfile,
   clientName: string,
-  monthKey: string
+  monthKey: string,
+  headers?: PayrollHeadersConfig
 ) {
   const wb = XLSX.utils.book_new();
-  const aoa = buildSalarySheetAOA(rows, company, clientName, monthKey);
+  const aoa = buildSalarySheetAOA(rows, company, clientName, monthKey, headers);
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   setAutoColWidths(ws, aoa);
   XLSX.utils.book_append_sheet(wb, ws, 'Salary Sheet');

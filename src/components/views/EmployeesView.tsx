@@ -11,6 +11,7 @@ import { usePayroll } from '../../context/PayrollContext';
 import { formatDateIN, formatINR } from '../../utils/formatters';
 import { exportEmployeesExcel } from '../../utils/excelExport';
 import { PageHeader } from '../ui/PageHeader';
+import { BulkOnboardingModal } from '../modals/BulkOnboardingModal';
 
 export const EmployeesView: React.FC = () => {
   const {
@@ -27,6 +28,7 @@ export const EmployeesView: React.FC = () => {
   const [deptFilter, setDeptFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showBulkModal, setShowBulkModal] = useState(false);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -63,10 +65,17 @@ export const EmployeesView: React.FC = () => {
           <>
             <button
               onClick={handleExport}
-              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
             >
               <FileSpreadsheet className="h-4 w-4 text-slate-500" />
               Export Excel
+            </button>
+            <button
+              onClick={() => setShowBulkModal(true)}
+              className="inline-flex items-center gap-2 rounded-md border border-blue-900 bg-white px-3.5 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50 transition-colors"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Bulk Onboard (Excel)
             </button>
             <button
               onClick={() => {
@@ -162,7 +171,12 @@ export const EmployeesView: React.FC = () => {
                       <td className="px-4 py-3">
                         <div className="font-semibold text-slate-900">{emp.name}</div>
                         <div className="font-mono text-xs text-slate-500">
-                          {emp.empCode} · {emp.mobile}
+                          {emp.empCode}
+                          {(() => {
+                            const s = state.clients.find((c) => c.id === emp.clientSiteId);
+                            return s?.factoryCode ? ` · ${s.factoryCode}` : '';
+                          })()}
+                          {emp.mobile ? ` · ${emp.mobile}` : ''}
                         </div>
                       </td>
                       <td className="px-3 py-3">
@@ -264,6 +278,7 @@ export const EmployeesView: React.FC = () => {
           </table>
         </div>
       </div>
+      {showBulkModal && <BulkOnboardingModal onClose={() => setShowBulkModal(false)} />}
     </div>
   );
 };

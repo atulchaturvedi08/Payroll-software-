@@ -29,6 +29,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Core Operations',
     items: [
+      { id: 'sites', label: 'Parties & Sites', icon: Building2 },
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'employees', label: 'Employee Master', icon: Users },
       { id: 'onboarding', label: 'Onboarding & Docs', icon: UserPlus },

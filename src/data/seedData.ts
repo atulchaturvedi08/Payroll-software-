@@ -3,9 +3,30 @@ import {
   DocumentKey,
   DocumentRecord,
   Employee,
+  PayrollHeadersConfig,
   WorkspaceState,
 } from '../types/payroll';
 import { buildDefaultDailyMarks, getDaysInMonth } from '../utils/formatters';
+
+export const DEFAULT_PAYROLL_HEADERS: PayrollHeadersConfig = {
+  basic: 'Basic Wages',
+  da: 'DA',
+  hra: 'HRA',
+  conveyance: 'Conveyance',
+  otherAllowance: 'Other Allowance',
+  overtime: 'Overtime',
+  incentive: 'Incentive',
+  arrear: 'Arrear',
+  pf: 'PF (EE)',
+  esic: 'ESIC (EE)',
+  lwf: 'LWF (EE)',
+  advance: 'Advance',
+  fine: 'Fine',
+  damageLoss: 'Damage / Loss',
+  tds: 'TDS',
+  otherDeduction: 'Other Ded.',
+  customColumns: [],
+};
 
 function fullDocs(
   overrides: Partial<Record<DocumentKey, Partial<DocumentRecord>>> = {}
@@ -798,7 +819,8 @@ export function createSeedState(): WorkspaceState {
   return {
     version: 1,
     selectedMonth: defaultMonth,
-    selectedClientId: 'ALL',
+    selectedPrincipalPartyId: '',
+    selectedClientId: '',
     company: {
       name: 'Shree Balaji Workforce Solutions Pvt. Ltd.',
       tradeName: 'SBW Manpower & Compliance Services',
@@ -835,9 +857,40 @@ export function createSeedState(): WorkspaceState {
         Supervisory: 18500,
       },
     },
+    payrollHeaders: { ...DEFAULT_PAYROLL_HEADERS, customColumns: [] },
+    principalParties: [
+      {
+        id: 'party-1',
+        name: 'AutoMax Precision Components Ltd.',
+        code: 'AMX',
+        gstin: '06AAACA4521D1Z8',
+        pan: 'AAACA4521D',
+        contactPerson: 'Vikram Mehta',
+        phone: '+91 98100 55412',
+        email: 'hr@automaxprecision.in',
+        address: 'Plot 42, Sector 4, IMT Manesar',
+        city: 'Gurugram',
+        state: 'Haryana',
+      },
+      {
+        id: 'party-2',
+        name: 'NorthGate Logistics & Warehousing Pvt. Ltd.',
+        code: 'NGL',
+        gstin: '06AABCN7712M1Z2',
+        pan: 'AABCN7712M',
+        contactPerson: 'Sanjay Gupta',
+        phone: '+91 98112 77821',
+        email: 'admin@northgatelogistics.in',
+        address: 'NH-19, Sector 24 Industrial Area',
+        city: 'Faridabad',
+        state: 'Haryana',
+      },
+    ],
     clients: [
       {
         id: 'site-1',
+        principalPartyId: 'party-1',
+        factoryCode: 'AMX-P2',
         name: 'AutoMax Components — Plant 2',
         principalEmployer: 'AutoMax Precision Components Ltd.',
         address: 'Plot 42, Sector 4, IMT Manesar',
@@ -852,6 +905,8 @@ export function createSeedState(): WorkspaceState {
       },
       {
         id: 'site-2',
+        principalPartyId: 'party-2',
+        factoryCode: 'NGL-FBD1',
         name: 'Haryana Agro Logistics Park',
         principalEmployer: 'NorthGate Logistics & Warehousing Pvt. Ltd.',
         address: 'NH-19, Sector 24 Industrial Area',

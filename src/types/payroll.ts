@@ -26,6 +26,7 @@ export type DocumentKey =
 export type DocumentStatus = 'verified' | 'pending' | 'na';
 
 export type NavRoute =
+  | 'sites'
   | 'dashboard'
   | 'employees'
   | 'onboarding'
@@ -41,6 +42,47 @@ export type NavRoute =
   | 'rate-summary'
   | 'invoice'
   | 'settings';
+
+export interface CustomPayrollColumn {
+  id: string;
+  label: string;
+  type: 'earning' | 'deduction';
+  enabled: boolean;
+}
+
+export interface PayrollHeadersConfig {
+  basic: string;
+  da: string;
+  hra: string;
+  conveyance: string;
+  otherAllowance: string;
+  overtime: string;
+  incentive: string;
+  arrear: string;
+  pf: string;
+  esic: string;
+  lwf: string;
+  advance: string;
+  fine: string;
+  damageLoss: string;
+  tds: string;
+  otherDeduction: string;
+  customColumns: CustomPayrollColumn[];
+}
+
+export interface PrincipalParty {
+  id: string;
+  name: string;
+  code: string;
+  gstin: string;
+  pan: string;
+  contactPerson: string;
+  phone: string;
+  email: string;
+  address: string;
+  city: string;
+  state: string;
+}
 
 export interface StatutoryConfig {
   pfMode: StatutoryMode; // capped (₹15,000), actual basic+DA, or exempt
@@ -115,6 +157,7 @@ export interface AttendanceRecord {
   paymentMode: 'Bank Transfer' | 'NEFT' | 'Cheque' | 'Cash';
   paymentDate: string; // YYYY-MM-DD
   dailyMarks?: string[]; // 31 entries: 'P' | 'A' | 'WO' | 'H' | 'L' | 'HD'
+  customValues?: Record<string, number>; // user-added custom earning/deduction column amounts
 }
 
 export interface MinimumWageSchedule {
@@ -127,6 +170,8 @@ export interface MinimumWageSchedule {
 
 export interface ClientSite {
   id: string;
+  principalPartyId?: string;
+  factoryCode?: string;
   name: string;
   principalEmployer: string;
   address: string;
@@ -202,9 +247,12 @@ export interface InvoiceSettings {
 export interface WorkspaceState {
   version: number;
   selectedMonth: string; // YYYY-MM
-  selectedClientId: string; // 'ALL' or client site id
+  selectedPrincipalPartyId: string; // '' when none selected
+  selectedClientId: string; // '' when none selected, 'ALL', or client site id
   company: CompanyProfile;
+  principalParties: PrincipalParty[];
   clients: ClientSite[];
+  payrollHeaders: PayrollHeadersConfig;
   employees: Employee[];
   attendanceByMonth: Record<string, Record<string, AttendanceRecord>>;
   challanMetaByMonth: Record<string, ChallanMeta>;
@@ -271,6 +319,12 @@ export interface ComputedPayrollRow {
   damageLoss: number;
   tds: number;
   otherDeduction: number;
+
+  // Custom user-defined columns
+  customEarnings: { id: string; label: string; amount: number }[];
+  customDeductions: { id: string; label: string; amount: number }[];
+  customEarningsTotal: number;
+  customDeductionsTotal: number;
 
   totalDeductions: number;
   netPayable: number;

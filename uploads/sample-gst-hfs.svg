@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="460" viewBox="0 0 800 460">
+  <rect width="800" height="460" fill="#f8fafc"/>
+  <rect x="24" y="24" width="752" height="412" fill="#ffffff" stroke="#1e3a8a" stroke-width="3"/>
+  <rect x="24" y="24" width="752" height="72" fill="#1e3a8a"/>
+  <text x="52" y="68" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="bold">SAMPLE KYC DOCUMENT — GST CERTIFICATE</text>
+  <text x="52" y="150" fill="#0f172a" font-family="Arial, sans-serif" font-size="20" font-weight="bold">Haryana Facility & Security Services</text>
+  <text x="52" y="196" fill="#334155" font-family="monospace" font-size="18">Registration / Ref No: 06AADFH4129B1Z1</text>
+  <text x="52" y="246" fill="#475569" font-family="Arial, sans-serif" font-size="15">Uploaded for PaySetu Compliance Client Verification.</text>
+  <text x="52" y="388" fill="#64748b" font-family="Arial, sans-serif" font-size="13">Sample preview document stored securely on the server.</text>
+</svg>

@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
-import { Menu } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { LogOut, Menu, ShieldCheck } from 'lucide-react';
 import { PayrollProvider, usePayroll } from './context/PayrollContext';
 import { Sidebar } from './components/layout/Sidebar';
 import { Toast } from './components/ui/Toast';
+import { PartyFactoryGate } from './components/ui/PartyFactoryGate';
 import { DashboardView } from './components/views/DashboardView';
+import { SitesAndPartiesView } from './components/views/SitesAndPartiesView';
 import { EmployeesView } from './components/views/EmployeesView';
 import { OnboardingView } from './components/views/OnboardingView';
 import { PayrollGridView } from './components/views/PayrollGridView';
@@ -15,9 +17,17 @@ import { ComplianceFormsView } from './components/views/ComplianceFormsView';
 import { SummaryView } from './components/views/SummaryView';
 import { InvoiceView } from './components/views/InvoiceView';
 import { SettingsView } from './components/views/SettingsView';
+import { LandingPortal } from './components/saas/LandingPortal';
+import { SuperAdminPortal } from './components/saas/SuperAdminPortal';
+import { OpsSupportPortal } from './components/saas/OpsSupportPortal';
+import { ClientAccountPanel } from './components/saas/ClientAccountPanel';
 import { generateMonthList, getShortMonthLabel } from './utils/formatters';
+import { apiFetch, setAuthToken } from './utils/api';
+import { firebaseLogOut } from './lib/firebase';
+import type { AuthUser, ClientAccount, PlanDef } from './types/saas';
 
 const ROUTE_LABELS: Record<string, string> = {
+  sites: 'Parties & Sites',
   dashboard: 'Dashboard',
   employees: 'Employee Master',
   onboarding: 'Onboarding & Documents',
@@ -35,18 +45,44 @@ const ROUTE_LABELS: Record<string, string> = {
   settings: 'Settings & Backup',
 };
 
-const WorkspaceShell: React.FC = () => {
+interface WorkspaceShellProps {
+  clientAccount: ClientAccount;
+  onOpenAccount: () => void;
+  onLogout: () => void;
+}
+
+const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
+  clientAccount,
+  onOpenAccount,
+  onLogout,
+}) => {
   const {
     state,
     route,
+    activeClient,
+    activePrincipalParty,
     setSelectedMonth,
+    setSelectedPrincipalPartyId,
     setSelectedClientId,
   } = usePayroll();
   const [mobileOpen, setMobileOpen] = useState(false);
   const months = generateMonthList();
 
+  // Routes that do NOT require an active Principal Party -> Factory selection
+  const UNGATED_ROUTES = new Set(['sites', 'dashboard', 'settings']);
+  const requiresGate = !UNGATED_ROUTES.has(route) && (!activePrincipalParty || !activeClient);
+
+  const factoriesForActiveParty = state.selectedPrincipalPartyId
+    ? state.clients.filter((c) => c.principalPartyId === state.selectedPrincipalPartyId)
+    : [];
+
   const renderView = () => {
+    if (requiresGate) {
+      return <PartyFactoryGate targetLabel={ROUTE_LABELS[route] || 'this module'} />;
+    }
     switch (route) {
+      case 'sites':
+        return <SitesAndPartiesView />;
       case 'dashboard':
         return <DashboardView />;
       case 'employees':
@@ -98,22 +134,39 @@ const WorkspaceShell: React.FC = () => {
               <Menu className="h-5 w-5" />
             </button>
             <div className="truncate text-sm font-medium text-slate-500">
-              <span className="hidden sm:inline">Workspace / </span>
+              <span className="hidden sm:inline">{clientAccount.companyName} / </span>
               <span className="font-semibold text-slate-900">{ROUTE_LABELS[route]}</span>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
             <select
-              aria-label="Select Client Site"
+              aria-label="Select Principal Party"
+              value={state.selectedPrincipalPartyId}
+              onChange={(e) => setSelectedPrincipalPartyId(e.target.value)}
+              className="hidden lg:block max-w-[175px] truncate rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-900 focus:outline-none"
+            >
+              <option value="">1. Select Party...</option>
+              {state.principalParties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.code})
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Select Factory or Site"
+              disabled={!state.selectedPrincipalPartyId}
               value={state.selectedClientId}
               onChange={(e) => setSelectedClientId(e.target.value)}
-              className="hidden sm:block max-w-[200px] truncate rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-900 focus:outline-none"
+              className="hidden md:block max-w-[185px] truncate rounded-md border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-xs font-medium text-slate-700 focus:border-blue-900 focus:outline-none disabled:bg-slate-100 disabled:text-slate-400"
             >
-              <option value="ALL">All Client Sites ({state.clients.length})</option>
-              {state.clients.map((c) => (
+              <option value="">
+                {!state.selectedPrincipalPartyId ? '2. Select Factory...' : 'Select Factory...'}
+              </option>
+              {factoriesForActiveParty.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name}
+                  {c.factoryCode ? `[${c.factoryCode}] ` : ''}{c.name}
                 </option>
               ))}
             </select>
@@ -130,6 +183,26 @@ const WorkspaceShell: React.FC = () => {
                 </option>
               ))}
             </select>
+
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              title="Subscription & KYC"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-blue-900" />
+              <span className="hidden sm:inline">KYC & Plan</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              title="Logout"
+              aria-label="Logout"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
         </header>
 
@@ -144,9 +217,90 @@ const WorkspaceShell: React.FC = () => {
 };
 
 export default function App() {
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [clientAccount, setClientAccount] = useState<ClientAccount | null>(null);
+  const [plans, setPlans] = useState<PlanDef[]>([]);
+  const [showClientAccountPanel, setShowClientAccountPanel] = useState(false);
+
+  useEffect(() => {
+    apiFetch<{ plans: PlanDef[] }>('/api/public/plans')
+      .then((res) => setPlans(res.plans || []))
+      .catch(() => {});
+  }, []);
+
+  const handleAuthenticated = (user: AuthUser, client: ClientAccount | null) => {
+    setAuthUser(user);
+    setClientAccount(client);
+    setShowClientAccountPanel(false);
+    if (user.role === 'client') {
+      apiFetch<{ client: ClientAccount; plans: PlanDef[] }>('/api/client/me')
+        .then((res) => {
+          setClientAccount(res.client);
+          setPlans(res.plans || []);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore logout network errors
+    }
+    try {
+      await firebaseLogOut();
+    } catch {
+      // ignore if user used OTP rather than Google SSO
+    }
+    setAuthToken(null);
+    setAuthUser(null);
+    setClientAccount(null);
+    setShowClientAccountPanel(false);
+  };
+
+  if (!authUser) {
+    return <LandingPortal onAuthenticated={handleAuthenticated} />;
+  }
+
+  if (authUser.role === 'super_admin') {
+    return <SuperAdminPortal user={authUser} onLogout={handleLogout} />;
+  }
+
+  if (authUser.role === 'ops_support') {
+    return <OpsSupportPortal user={authUser} onLogout={handleLogout} />;
+  }
+
+  // Client Portal
+  if (!clientAccount) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 text-sm text-slate-600">
+        Loading client account...
+      </div>
+    );
+  }
+
+  const isSubscriptionActive = clientAccount.subscriptionStatus === 'active';
+
+  if (!isSubscriptionActive || showClientAccountPanel) {
+    return (
+      <ClientAccountPanel
+        client={clientAccount}
+        plans={plans}
+        onClientUpdated={setClientAccount}
+        onBackToPayroll={isSubscriptionActive ? () => setShowClientAccountPanel(false) : undefined}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
   return (
     <PayrollProvider>
-      <WorkspaceShell />
+      <WorkspaceShell
+        clientAccount={clientAccount}
+        onOpenAccount={() => setShowClientAccountPanel(true)}
+        onLogout={handleLogout}
+      />
     </PayrollProvider>
   );
 }

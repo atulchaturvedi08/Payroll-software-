@@ -5,6 +5,7 @@ import {
   DepartmentSummaryRow,
   Employee,
   InvoiceSettings,
+  PayrollHeadersConfig,
   RateSummaryRow,
 } from '../types/payroll';
 import { buildDefaultDailyMarks, getDaysInMonth } from './formatters';
@@ -53,7 +54,8 @@ export function computeEmployeePayroll(
   employee: Employee,
   rawAttendance: AttendanceRecord | undefined,
   company: CompanyProfile,
-  monthKey: string
+  monthKey: string,
+  headers?: PayrollHeadersConfig
 ): ComputedPayrollRow {
   const monthDays = getDaysInMonth(monthKey);
   const attendance: AttendanceRecord = rawAttendance
@@ -117,6 +119,17 @@ export function computeEmployeePayroll(
   const incentive = Math.round(Number(attendance.incentive) || 0);
   const arrear = Math.round(Number(attendance.arrear) || 0);
 
+  const customVals = attendance.customValues || {};
+  const enabledCustomCols = (headers?.customColumns || []).filter((c) => c.enabled);
+  const customEarnings = enabledCustomCols
+    .filter((c) => c.type === 'earning')
+    .map((c) => ({ id: c.id, label: c.label, amount: Math.round(Number(customVals[c.id]) || 0) }));
+  const customDeductions = enabledCustomCols
+    .filter((c) => c.type === 'deduction')
+    .map((c) => ({ id: c.id, label: c.label, amount: Math.round(Number(customVals[c.id]) || 0) }));
+  const customEarningsTotal = customEarnings.reduce((s, c) => s + c.amount, 0);
+  const customDeductionsTotal = customDeductions.reduce((s, c) => s + c.amount, 0);
+
   const grossWages =
     earnedBasic +
     earnedDa +
@@ -125,7 +138,8 @@ export function computeEmployeePayroll(
     earnedOther +
     otAmount +
     incentive +
-    arrear;
+    arrear +
+    customEarningsTotal;
 
   // --- PF Calculation (per-employee statutory mode) ---
   const pfCeiling = company.pfWageCeiling || 15000;
@@ -217,7 +231,8 @@ export function computeEmployeePayroll(
     fine +
     damageLoss +
     tds +
-    otherDeduction;
+    otherDeduction +
+    customDeductionsTotal;
 
   const netPayable = Math.max(0, grossWages - totalDeductions);
   const employerStatutoryTotal = pfEmployerTotal + esicEmployer + lwfEmployer;
@@ -275,6 +290,10 @@ export function computeEmployeePayroll(
     damageLoss,
     tds,
     otherDeduction,
+    customEarnings,
+    customDeductions,
+    customEarningsTotal,
+    customDeductionsTotal,
     totalDeductions,
     netPayable,
     employerStatutoryTotal,
@@ -325,6 +344,8 @@ export function aggregatePayrollTotals(rows: ComputedPayrollRow[]) {
       damageLoss: acc.damageLoss + r.damageLoss,
       tds: acc.tds + r.tds,
       otherDeduction: acc.otherDeduction + r.otherDeduction,
+      customEarningsTotal: acc.customEarningsTotal + r.customEarningsTotal,
+      customDeductionsTotal: acc.customDeductionsTotal + r.customDeductionsTotal,
       totalDeductions: acc.totalDeductions + r.totalDeductions,
       netPayable: acc.netPayable + r.netPayable,
       employerStatutoryTotal:
@@ -371,6 +392,8 @@ export function aggregatePayrollTotals(rows: ComputedPayrollRow[]) {
       damageLoss: 0,
       tds: 0,
       otherDeduction: 0,
+      customEarningsTotal: 0,
+      customDeductionsTotal: 0,
       totalDeductions: 0,
       netPayable: 0,
       employerStatutoryTotal: 0,

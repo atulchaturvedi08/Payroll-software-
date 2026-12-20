@@ -1,0 +1,426 @@
+import type { ClientAccount, KycDocType, OpsMember, PlanDef } from '../types/saas.ts';
+import { eq, desc, inArray } from 'drizzle-orm';
+import { db } from './index.ts';
+import {
+  clients,
+  kycDocuments,
+  opsClientMappings,
+  opsMembers,
+  supportNotes,
+  users,
+} from './schema.ts';
+import fs from 'fs';
+import path from 'path';
+
+export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+
+export const SUBSCRIPTION_PLANS: PlanDef[] = [
+  {
+    id: 'starter',
+    name: 'Starter Monthly',
+    priceMonthly: 999,
+    billingCycle: 'per month',
+    maxEmployees: 50,
+    highlights: [
+      'Up to 50 active employees',
+      'Salary slips (1, 2, 3 & 4 per A4 page)',
+      '8-per-page Form XVII Wages Sheet',
+      'PF, ESIC & Haryana LWF Challans',
+      'PDF & Excel (.xlsx) downloads',
+    ],
+  },
+  {
+    id: 'growth',
+    name: 'Growth Business',
+    priceMonthly: 2499,
+    billingCycle: 'per month',
+    maxEmployees: 250,
+    highlights: [
+      'Up to 250 active employees',
+      'All 18 Haryana & Central CLRA forms',
+      'EPFO ECR (.txt) & ESIC (.csv) exports',
+      'GST Tax Invoice & Contractor billing',
+      'Department & Rate-wise summaries',
+    ],
+  },
+  {
+    id: 'enterprise',
+    name: 'Enterprise Multi-Site',
+    priceMonthly: 6999,
+    billingCycle: 'per month',
+    maxEmployees: 2000,
+    highlights: [
+      'Up to 2,000 employees across sites',
+      'Dedicated Ops Support mapping',
+      'Unlimited onboarding document packs',
+      'Priority compliance & audit support',
+      'Custom billing & SLA assistance',
+    ],
+  },
+];
+
+function createSampleSvgDoc(fileName: string, label: string, company: string, refNo: string) {
+  if (!fs.existsSync(UPLOADS_DIR)) fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+  const target = path.join(UPLOADS_DIR, fileName);
+  if (!fs.existsSync(target)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="800" height="460" viewBox="0 0 800 460">
+  <rect width="800" height="460" fill="#f8fafc"/>
+  <rect x="24" y="24" width="752" height="412" fill="#ffffff" stroke="#1e3a8a" stroke-width="3"/>
+  <rect x="24" y="24" width="752" height="72" fill="#1e3a8a"/>
+  <text x="52" y="68" fill="#ffffff" font-family="Arial, sans-serif" font-size="24" font-weight="bold">SAMPLE KYC DOCUMENT — ${label}</text>
+  <text x="52" y="150" fill="#0f172a" font-family="Arial, sans-serif" font-size="20" font-weight="bold">${company}</text>
+  <text x="52" y="196" fill="#334155" font-family="monospace" font-size="18">Registration / Ref No: ${refNo}</text>
+  <text x="52" y="246" fill="#475569" font-family="Arial, sans-serif" font-size="15">Uploaded for PaySetu Compliance Client Verification.</text>
+  <text x="52" y="388" fill="#64748b" font-family="Arial, sans-serif" font-size="13">Sample preview document stored securely on the server.</text>
+</svg>`;
+    fs.writeFileSync(target, svg, 'utf-8');
+  }
+}
+
+let seedChecked = false;
+
+export async function ensureSeedData(): Promise<void> {
+  if (seedChecked) return;
+  try {
+    const existing = await db.select({ id: clients.id }).from(clients).limit(1);
+    if (existing.length > 0) {
+      seedChecked = true;
+      return;
+    }
+
+    const docs = [
+      { file: 'sample-gst-sbw.svg', label: 'GST CERTIFICATE', company: 'Shree Balaji Workforce Solutions Pvt. Ltd.', ref: '06AABCS8842K1Z5' },
+      { file: 'sample-pan-sbw.svg', label: 'PAN CARD', company: 'Shree Balaji Workforce Solutions Pvt. Ltd.', ref: 'AABCS8842K' },
+      { file: 'sample-aadhaar-sbw.svg', label: 'AADHAAR CARD (DIRECTOR)', company: 'Ashok Kumar Sharma', ref: 'XXXX XXXX 4418' },
+      { file: 'sample-udyam-sbw.svg', label: 'UDYAM REGISTRATION', company: 'Shree Balaji Workforce Solutions Pvt. Ltd.', ref: 'UDYAM-HR-05-0048291' },
+      { file: 'sample-gst-hfs.svg', label: 'GST CERTIFICATE', company: 'Haryana Facility & Security Services', ref: '06AADFH4129B1Z1' },
+      { file: 'sample-pan-hfs.svg', label: 'PAN CARD', company: 'Haryana Facility & Security Services', ref: 'AADFH4129B' },
+      { file: 'sample-aadhaar-hfs.svg', label: 'AADHAAR CARD (PROPRIETOR)', company: 'Rameshwar Hooda', ref: 'XXXX XXXX 9214' },
+      { file: 'sample-udyam-hfs.svg', label: 'UDYAM REGISTRATION', company: 'Haryana Facility & Security Services', ref: 'UDYAM-HR-07-0019284' },
+    ];
+    for (const d of docs) createSampleSvgDoc(d.file, d.label, d.company, d.ref);
+
+    await db
+      .insert(clients)
+      .values([
+        {
+          id: 'cli-sbw',
+          companyName: 'Shree Balaji Workforce Solutions Pvt. Ltd.',
+          contactName: 'Ashok Kumar Sharma',
+          email: 'hr@sbwworkforce.in',
+          mobile: '9811044210',
+          clientType: 'Manpower Contractor',
+          city: 'Gurugram',
+          state: 'Haryana',
+          address: 'Plot No. 118, Sector 3, IMT Manesar, Gurugram, HR 122051',
+          gstNumber: '06AABCS8842K1Z5',
+          panNumber: 'AABCS8842K',
+          aadhaarNumber: '482910384418',
+          udyamNumber: 'UDYAM-HR-05-0048291',
+          planId: 'growth',
+          subscriptionStatus: 'active',
+          subscriptionPrice: 2499,
+          maxEmployees: 250,
+          subscriptionStartDate: '2026-04-01',
+          subscriptionEndDate: '2027-03-31',
+          kycStatus: 'verified',
+          kycRemarks: 'All four statutory certificates verified.',
+        },
+        {
+          id: 'cli-hfs',
+          companyName: 'Haryana Facility & Security Services',
+          contactName: 'Rameshwar Hooda',
+          email: 'accounts@haryanafacility.in',
+          mobile: '9896211405',
+          clientType: 'Security & Facility',
+          city: 'Faridabad',
+          state: 'Haryana',
+          address: 'SCO 44, Sector 16 Industrial Estate, Faridabad, HR 121002',
+          gstNumber: '06AADFH4129B1Z1',
+          panNumber: 'AADFH4129B',
+          aadhaarNumber: '719283649214',
+          udyamNumber: 'UDYAM-HR-07-0019284',
+          planId: 'starter',
+          subscriptionStatus: 'pending',
+          subscriptionPrice: 999,
+          maxEmployees: 50,
+          kycStatus: 'pending',
+          kycRemarks: 'Awaiting Super Admin KYC review & subscription activation.',
+        },
+        {
+          id: 'cli-alp',
+          companyName: 'AgroLogi Park Warehousing Pvt. Ltd.',
+          contactName: 'Neeraj Bansal',
+          email: 'payroll@agrologipark.in',
+          mobile: '9812088432',
+          clientType: 'Warehouse & Logistics',
+          city: 'Sonipat',
+          state: 'Haryana',
+          address: 'NH-44 Logistics Hub, Kundli, Sonipat, HR 131028',
+          gstNumber: '06AABCA6120L1Z9',
+          panNumber: 'AABCA6120L',
+          aadhaarNumber: '662918274511',
+          udyamNumber: 'UDYAM-HR-18-0029140',
+          planId: 'enterprise',
+          subscriptionStatus: 'expired',
+          subscriptionPrice: 6999,
+          maxEmployees: 2000,
+          subscriptionStartDate: '2025-12-01',
+          subscriptionEndDate: '2026-11-30',
+          kycStatus: 'verified',
+          kycRemarks: 'Renewal pending after November billing cycle.',
+        },
+      ])
+      .onConflictDoNothing();
+
+    await db
+      .insert(kycDocuments)
+      .values([
+        { clientId: 'cli-sbw', docType: 'gst', originalName: 'SBW_GST_Cert.svg', storedFileName: 'sample-gst-sbw.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'verified' },
+        { clientId: 'cli-sbw', docType: 'pan', originalName: 'SBW_PAN_Card.svg', storedFileName: 'sample-pan-sbw.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'verified' },
+        { clientId: 'cli-sbw', docType: 'aadhaar', originalName: 'Director_Aadhaar.svg', storedFileName: 'sample-aadhaar-sbw.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'verified' },
+        { clientId: 'cli-sbw', docType: 'udyam', originalName: 'SBW_Udyam_MSME.svg', storedFileName: 'sample-udyam-sbw.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'verified' },
+        { clientId: 'cli-hfs', docType: 'gst', originalName: 'HFS_GST.svg', storedFileName: 'sample-gst-hfs.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'pending' },
+        { clientId: 'cli-hfs', docType: 'pan', originalName: 'HFS_PAN.svg', storedFileName: 'sample-pan-hfs.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'pending' },
+        { clientId: 'cli-hfs', docType: 'aadhaar', originalName: 'Proprietor_Aadhaar.svg', storedFileName: 'sample-aadhaar-hfs.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'pending' },
+        { clientId: 'cli-hfs', docType: 'udyam', originalName: 'HFS_Udyam.svg', storedFileName: 'sample-udyam-hfs.svg', mimeType: 'image/svg+xml', sizeBytes: 1024, status: 'pending' },
+      ])
+      .onConflictDoNothing();
+
+    await db
+      .insert(opsMembers)
+      .values([
+        {
+          id: 'ops-1',
+          name: 'Rahul Mehta',
+          email: 'ops.rahul@paysetu.in',
+          mobile: '9811223344',
+          designation: 'Senior Compliance Executive',
+          active: true,
+        },
+        {
+          id: 'ops-2',
+          name: 'Priya Saini',
+          email: 'ops.priya@paysetu.in',
+          mobile: '9811556677',
+          designation: 'Payroll Support Specialist',
+          active: true,
+        },
+      ])
+      .onConflictDoNothing();
+
+    await db
+      .insert(opsClientMappings)
+      .values([
+        { opsId: 'ops-1', clientId: 'cli-sbw' },
+        { opsId: 'ops-1', clientId: 'cli-hfs' },
+        { opsId: 'ops-2', clientId: 'cli-alp' },
+      ])
+      .onConflictDoNothing();
+
+    await db
+      .insert(supportNotes)
+      .values([
+        {
+          id: 'note-1',
+          clientId: 'cli-sbw',
+          authorName: 'Rahul Mehta',
+          authorEmail: 'ops.rahul@paysetu.in',
+          authorRole: 'ops_support',
+          message: 'November Form XVII wages sheet (8/page) and PF ECR verified for Manesar site.',
+        },
+        {
+          id: 'note-2',
+          clientId: 'cli-alp',
+          authorName: 'Priya Saini',
+          authorEmail: 'ops.priya@paysetu.in',
+          authorRole: 'ops_support',
+          message: 'Shared renewal quote for FY 2026-27 Enterprise Multi-Site plan.',
+        },
+      ])
+      .onConflictDoNothing();
+
+    seedChecked = true;
+  } catch (error) {
+    console.error('Database seed check failed:', error);
+    throw new Error('Database initialization failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function hydrateClients(clientIds?: string[]): Promise<ClientAccount[]> {
+  try {
+    const clientRows = clientIds
+      ? clientIds.length === 0
+        ? []
+        : await db
+            .select()
+            .from(clients)
+            .where(inArray(clients.id, clientIds))
+            .orderBy(desc(clients.createdAt))
+      : await db.select().from(clients).orderBy(desc(clients.createdAt));
+
+    if (clientRows.length === 0) return [];
+    const ids = clientRows.map((c) => c.id);
+
+    const [docRows, noteRows] = await Promise.all([
+      db.select().from(kycDocuments).where(inArray(kycDocuments.clientId, ids)),
+      db
+        .select()
+        .from(supportNotes)
+        .where(inArray(supportNotes.clientId, ids))
+        .orderBy(desc(supportNotes.createdAt)),
+    ]);
+
+    const docsByClient = new Map<string, ClientAccount['documents']>();
+    for (const d of docRows) {
+      const m = docsByClient.get(d.clientId) || {};
+      m[d.docType as KycDocType] = {
+        docType: d.docType as KycDocType,
+        originalName: d.originalName,
+        storedFileName: d.storedFileName,
+        mimeType: d.mimeType,
+        sizeBytes: d.sizeBytes,
+        uploadedAt: d.uploadedAt.toISOString(),
+        status: d.status as 'pending' | 'verified' | 'rejected',
+        remarks: d.remarks || undefined,
+      };
+      docsByClient.set(d.clientId, m);
+    }
+
+    const notesByClient = new Map<string, ClientAccount['notes']>();
+    for (const n of noteRows) {
+      const arr = notesByClient.get(n.clientId) || [];
+      arr.push({
+        id: n.id,
+        authorName: n.authorName,
+        authorEmail: n.authorEmail,
+        authorRole: n.authorRole as 'super_admin' | 'client' | 'ops_support',
+        message: n.message,
+        createdAt: n.createdAt.toISOString(),
+      });
+      notesByClient.set(n.clientId, arr);
+    }
+
+    return clientRows.map((c) => ({
+      id: c.id,
+      companyName: c.companyName,
+      contactName: c.contactName,
+      email: c.email,
+      mobile: c.mobile,
+      clientType: c.clientType as ClientAccount['clientType'],
+      city: c.city,
+      state: c.state,
+      address: c.address,
+      gstNumber: c.gstNumber,
+      panNumber: c.panNumber,
+      aadhaarNumber: c.aadhaarNumber,
+      udyamNumber: c.udyamNumber,
+      planId: c.planId as ClientAccount['planId'],
+      subscriptionStatus: c.subscriptionStatus as ClientAccount['subscriptionStatus'],
+      subscriptionPrice: c.subscriptionPrice,
+      maxEmployees: c.maxEmployees,
+      subscriptionStartDate: c.subscriptionStartDate || undefined,
+      subscriptionEndDate: c.subscriptionEndDate || undefined,
+      kycStatus: c.kycStatus as ClientAccount['kycStatus'],
+      kycRemarks: c.kycRemarks || undefined,
+      documents: docsByClient.get(c.id) || {},
+      notes: notesByClient.get(c.id) || [],
+      createdAt: c.createdAt.toISOString(),
+      updatedAt: c.updatedAt.toISOString(),
+    }));
+  } catch (error) {
+    console.error('Database query failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function hydrateClientById(clientId: string): Promise<ClientAccount | null> {
+  const list = await hydrateClients([clientId]);
+  return list[0] || null;
+}
+
+export async function hydrateOpsTeam(): Promise<OpsMember[]> {
+  try {
+    const [members, mappings] = await Promise.all([
+      db.select().from(opsMembers).orderBy(desc(opsMembers.createdAt)),
+      db.select().from(opsClientMappings),
+    ]);
+    const mapByOps = new Map<string, string[]>();
+    for (const m of mappings) {
+      const arr = mapByOps.get(m.opsId) || [];
+      arr.push(m.clientId);
+      mapByOps.set(m.opsId, arr);
+    }
+    return members.map((m) => ({
+      id: m.id,
+      name: m.name,
+      email: m.email,
+      mobile: m.mobile,
+      designation: m.designation,
+      mappedClientIds: mapByOps.get(m.id) || [],
+      active: m.active,
+      createdAt: m.createdAt.toISOString(),
+    }));
+  } catch (error) {
+    console.error('Database ops query failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}
+
+export async function upsertUserRecord(params: {
+  uid: string;
+  email: string;
+  name: string;
+  role: 'super_admin' | 'client' | 'ops_support';
+  clientId?: string | null;
+  opsId?: string | null;
+}) {
+  try {
+    const normalizedEmail = params.email.trim().toLowerCase();
+    const existingByEmail = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, normalizedEmail))
+      .limit(1);
+
+    if (existingByEmail.length > 0) {
+      const [updated] = await db
+        .update(users)
+        .set({
+          name: params.name,
+          role: params.role,
+          clientId: params.clientId ?? null,
+          opsId: params.opsId ?? null,
+        })
+        .where(eq(users.id, existingByEmail[0].id))
+        .returning();
+      return updated;
+    }
+
+    const [inserted] = await db
+      .insert(users)
+      .values({
+        uid: params.uid,
+        email: normalizedEmail,
+        name: params.name,
+        role: params.role,
+        clientId: params.clientId ?? null,
+        opsId: params.opsId ?? null,
+      })
+      .onConflictDoUpdate({
+        target: users.uid,
+        set: {
+          email: normalizedEmail,
+          name: params.name,
+          role: params.role,
+          clientId: params.clientId ?? null,
+          opsId: params.opsId ?? null,
+        },
+      })
+      .returning();
+    return inserted;
+  } catch (error) {
+    console.error('Database user upsert failed:', error);
+    throw new Error('Database query failed. Please try again later.', { cause: error });
+  }
+}

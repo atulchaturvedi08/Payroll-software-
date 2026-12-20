@@ -9,6 +9,7 @@ import { PageHeader } from '../ui/PageHeader';
 export const SalarySheetView: React.FC = () => {
   const { state, payrollRows, totals, activeClient, notify } = usePayroll();
   const clientName = activeClient?.name || 'All Client Sites';
+  const h = state.payrollHeaders;
 
   return (
     <div>
@@ -34,7 +35,13 @@ export const SalarySheetView: React.FC = () => {
             </button>
             <button
               onClick={() => {
-                exportSalarySheetExcel(payrollRows, state.company, clientName, state.selectedMonth);
+                exportSalarySheetExcel(
+                  payrollRows,
+                  state.company,
+                  clientName,
+                  state.selectedMonth,
+                  state.payrollHeaders
+                );
                 notify('Downloaded Salary Sheet Excel.');
               }}
               className="inline-flex items-center gap-1.5 rounded-md bg-blue-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800"
@@ -56,17 +63,17 @@ export const SalarySheetView: React.FC = () => {
                 </th>
                 <th className="px-2 py-2.5">Dept</th>
                 <th className="px-2 py-2.5 text-center">Days</th>
-                <th className="px-2 py-2.5 text-right">Basic</th>
-                <th className="px-2 py-2.5 text-right">DA</th>
-                <th className="px-2 py-2.5 text-right">HRA</th>
-                <th className="px-2 py-2.5 text-right">Conv+Oth</th>
-                <th className="px-2 py-2.5 text-right">OT Amt</th>
-                <th className="px-2 py-2.5 text-right">Inc/Arr</th>
+                <th className="px-2 py-2.5 text-right">{h.basic}</th>
+                <th className="px-2 py-2.5 text-right">{h.da}</th>
+                <th className="px-2 py-2.5 text-right">{h.hra}</th>
+                <th className="px-2 py-2.5 text-right">{h.conveyance}+Oth</th>
+                <th className="px-2 py-2.5 text-right">{h.overtime}</th>
+                <th className="px-2 py-2.5 text-right">{h.incentive}/{h.arrear}</th>
                 <th className="px-2 py-2.5 text-right bg-slate-100">Gross</th>
-                <th className="px-2 py-2.5 text-right">PF EE</th>
-                <th className="px-2 py-2.5 text-right">ESIC EE</th>
-                <th className="px-2 py-2.5 text-right">LWF EE</th>
-                <th className="px-2 py-2.5 text-right">Adv/Fine</th>
+                <th className="px-2 py-2.5 text-right">{h.pf}</th>
+                <th className="px-2 py-2.5 text-right">{h.esic}</th>
+                <th className="px-2 py-2.5 text-right">{h.lwf}</th>
+                <th className="px-2 py-2.5 text-right">{h.advance}/{h.fine}</th>
                 <th className="px-2 py-2.5 text-right bg-slate-100">Tot Ded</th>
                 <th className="px-2.5 py-2.5 text-right bg-blue-50 text-blue-950">Net Pay</th>
                 <th className="px-2 py-2.5 text-right">PF ER</th>

@@ -4,11 +4,15 @@ import {
   FileSpreadsheet,
   FileText,
   Search,
+  SlidersHorizontal,
+  Upload,
 } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
 import { formatINR, getDaysInMonth, getMonthLabel } from '../../utils/formatters';
 import { exportSalarySheetExcel } from '../../utils/excelExport';
 import { PageHeader } from '../ui/PageHeader';
+import { BulkSalaryProcessModal } from '../modals/BulkSalaryProcessModal';
+import { PayrollHeadersModal } from '../modals/PayrollHeadersModal';
 
 export const PayrollGridView: React.FC = () => {
   const {
@@ -23,7 +27,14 @@ export const PayrollGridView: React.FC = () => {
   } = usePayroll();
 
   const [search, setSearch] = useState('');
+  const [showBulkModal, setShowBulkModal] = useState(false);
+  const [showHeadersModal, setShowHeadersModal] = useState(false);
   const monthDays = getDaysInMonth(state.selectedMonth);
+  const h = state.payrollHeaders;
+  const customCols = useMemo(
+    () => h.customColumns.filter((c) => c.enabled),
+    [h.customColumns]
+  );
 
   const visibleRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -44,6 +55,20 @@ export const PayrollGridView: React.FC = () => {
         actions={
           <>
             <button
+              onClick={() => setShowHeadersModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <SlidersHorizontal className="h-4 w-4 text-slate-500" />
+              Headers
+            </button>
+            <button
+              onClick={() => setShowBulkModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-blue-900 bg-white px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50"
+            >
+              <Upload className="h-4 w-4" />
+              Bulk Process (Excel)
+            </button>
+            <button
               onClick={fillAllFullAttendance}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
@@ -55,7 +80,7 @@ export const PayrollGridView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
               <FileText className="h-4 w-4 text-slate-500" />
-              Salary Slips
+              Slips
             </button>
             <button
               onClick={() => {
@@ -63,7 +88,8 @@ export const PayrollGridView: React.FC = () => {
                   payrollRows,
                   state.company,
                   activeClient?.name || 'All Client Sites',
-                  state.selectedMonth
+                  state.selectedMonth,
+                  state.payrollHeaders
                 );
                 notify('Downloaded updated Salary Sheet Excel.');
               }}
@@ -105,14 +131,24 @@ export const PayrollGridView: React.FC = () => {
                 </th>
                 <th className="px-2 py-3 text-center whitespace-nowrap">Paid Days</th>
                 <th className="px-2 py-3 text-center whitespace-nowrap">OT Hrs</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">Incentive</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">Advance</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">Fine</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">Damage</th>
+                <th className="px-2 py-3 text-center whitespace-nowrap">{h.incentive}</th>
+                <th className="px-2 py-3 text-center whitespace-nowrap">{h.advance}</th>
+                <th className="px-2 py-3 text-center whitespace-nowrap">{h.fine}</th>
+                <th className="px-2 py-3 text-center whitespace-nowrap">{h.damageLoss}</th>
+                {customCols.map((col) => (
+                  <th
+                    key={col.id}
+                    className={`px-2 py-3 text-center whitespace-nowrap ${
+                      col.type === 'earning' ? 'text-emerald-800' : 'text-red-800'
+                    }`}
+                  >
+                    {col.label} ({col.type === 'earning' ? '+' : '-'})
+                  </th>
+                ))}
                 <th className="px-2 py-3 text-right whitespace-nowrap">Gross Wages</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">PF (EE)</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">ESIC (EE)</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">LWF (EE)</th>
+                <th className="px-2 py-3 text-right whitespace-nowrap">{h.pf}</th>
+                <th className="px-2 py-3 text-right whitespace-nowrap">{h.esic}</th>
+                <th className="px-2 py-3 text-right whitespace-nowrap">{h.lwf}</th>
                 <th className="px-2 py-3 text-right whitespace-nowrap">Total Ded.</th>
                 <th className="px-3 py-3 text-right whitespace-nowrap">Net Payable</th>
               </tr>
@@ -207,6 +243,23 @@ export const PayrollGridView: React.FC = () => {
                       className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
                     />
                   </td>
+                  {customCols.map((col) => (
+                    <td key={col.id} className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        value={r.attendance.customValues?.[col.id] ?? 0}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            customValues: {
+                              [col.id]: Math.max(0, Number(e.target.value) || 0),
+                            },
+                          })
+                        }
+                        className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  ))}
                   <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums text-slate-900">
                     {formatINR(r.grossWages)}
                   </td>
@@ -251,6 +304,16 @@ export const PayrollGridView: React.FC = () => {
                 <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                   {formatINR(visibleRows.reduce((s, r) => s + r.damageLoss, 0))}
                 </td>
+                {customCols.map((col) => (
+                  <td key={col.id} className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(
+                      visibleRows.reduce(
+                        (s, r) => s + (Number(r.attendance.customValues?.[col.id]) || 0),
+                        0
+                      )
+                    )}
+                  </td>
+                ))}
                 <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                   {formatINR(visibleRows.reduce((s, r) => s + r.grossWages, 0))}
                 </td>
@@ -274,6 +337,9 @@ export const PayrollGridView: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {showBulkModal && <BulkSalaryProcessModal onClose={() => setShowBulkModal(false)} />}
+      {showHeadersModal && <PayrollHeadersModal onClose={() => setShowHeadersModal(false)} />}
     </div>
   );
 };

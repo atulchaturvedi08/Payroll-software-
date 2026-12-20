@@ -6,11 +6,13 @@ import {
   Plus,
   Trash2,
   Save,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
 import { ClientSite, SkillCategory } from '../../types/payroll';
 import { exportBackupJson, validateBackupJson } from '../../utils/storage';
 import { PageHeader } from '../ui/PageHeader';
+import { PayrollHeadersModal } from '../modals/PayrollHeadersModal';
 
 const SKILLS: SkillCategory[] = [
   'Unskilled',
@@ -34,6 +36,7 @@ export const SettingsView: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [newClient, setNewClient] = useState<ClientSite>({
     id: '',
+    factoryCode: '',
     name: '',
     principalEmployer: '',
     address: '',
@@ -47,6 +50,7 @@ export const SettingsView: React.FC = () => {
     sacCode: '998513',
   });
   const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [showHeadersModal, setShowHeadersModal] = useState(false);
 
   const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -92,6 +96,13 @@ export const SettingsView: React.FC = () => {
         meta="Contractor profile · Statutory codes · Haryana minimum wages · Local JSON backup"
         actions={
           <>
+            <button
+              onClick={() => setShowHeadersModal(true)}
+              className="inline-flex items-center gap-2 rounded-md border border-blue-900 bg-white px-3.5 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50 transition-colors"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Customize Headers
+            </button>
             <button
               onClick={() => {
                 exportBackupJson(state);
@@ -278,6 +289,7 @@ export const SettingsView: React.FC = () => {
             <table className="w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs font-medium text-slate-500">
                 <tr>
+                  <th className="px-4 py-2.5">Factory Code</th>
                   <th className="px-4 py-2.5">Site Name</th>
                   <th className="px-4 py-2.5">Principal Employer</th>
                   <th className="px-4 py-2.5">GSTIN</th>
@@ -289,6 +301,7 @@ export const SettingsView: React.FC = () => {
               <tbody className="divide-y divide-slate-100">
                 {state.clients.map((c) => (
                   <tr key={c.id}>
+                    <td className="px-4 py-2.5 font-mono text-xs font-bold text-slate-800">{c.factoryCode || '—'}</td>
                     <td className="px-4 py-2.5 font-medium text-slate-900">{c.name}</td>
                     <td className="px-4 py-2.5 text-slate-600">{c.principalEmployer}</td>
                     <td className="px-4 py-2.5 font-mono text-xs text-slate-700">{c.gstin}</td>
@@ -311,7 +324,13 @@ export const SettingsView: React.FC = () => {
             </table>
           </div>
 
-          <form onSubmit={handleAddClient} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <form onSubmit={handleAddClient} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <input
+              placeholder="Factory Code (e.g. AMX-P3)"
+              value={newClient.factoryCode || ''}
+              onChange={(e) => setNewClient({ ...newClient, factoryCode: e.target.value.toUpperCase() })}
+              className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm uppercase focus:border-blue-900 focus:outline-none"
+            />
             <input
               placeholder="Site name"
               value={newClient.name}
@@ -388,6 +407,7 @@ export const SettingsView: React.FC = () => {
           )}
         </section>
       </div>
+      {showHeadersModal && <PayrollHeadersModal onClose={() => setShowHeadersModal(false)} />}
     </div>
   );
 };
