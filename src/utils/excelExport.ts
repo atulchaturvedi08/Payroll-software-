@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import {
+  BtrExportOptions,
   ChallanMeta,
   ClientSite,
   CompanyProfile,
@@ -8,6 +9,7 @@ import {
   Employee,
   InvoiceSettings,
   PayrollHeadersConfig,
+  PayrollStandardHeadKey,
   RateSummaryRow,
 } from '../types/payroll';
 import {
@@ -16,7 +18,7 @@ import {
   computeInvoiceTotals,
   computeRateSummary,
 } from './payrollEngine';
-import { formatDateIN, getMonthLabel, numberToIndianWords } from './formatters';
+import { formatDateIN, getDaysInMonth, getMonthLabel, numberToIndianWords } from './formatters';
 
 function setAutoColWidths(ws: XLSX.WorkSheet, rows: (string | number)[][]) {
   const colWidths: { wch: number }[] = [];
@@ -43,8 +45,42 @@ function buildSalarySheetAOA(
   headers?: PayrollHeadersConfig
 ): (string | number)[][] {
   const t = aggregatePayrollTotals(rows);
+  const hidden = new Set<PayrollStandardHeadKey>(headers?.hiddenHeads || []);
+  const show = (k: PayrollStandardHeadKey) => !hidden.has(k);
   const customEarnCols = (headers?.customColumns || []).filter((c) => c.enabled && c.type === 'earning');
   const customDedCols = (headers?.customColumns || []).filter((c) => c.enabled && c.type === 'deduction');
+
+  type StdHeadDef = {
+    key: PayrollStandardHeadKey;
+    label: string;
+    getVal: (r: ComputedPayrollRow) => number;
+    getTot: () => number;
+  };
+
+  const allStdEarnDefs: StdHeadDef[] = [
+    { key: 'basic', label: headers?.basic || 'Basic', getVal: (r) => r.earnedBasic, getTot: () => t.earnedBasic },
+    { key: 'da', label: headers?.da || 'DA', getVal: (r) => r.earnedDa, getTot: () => t.earnedDa },
+    { key: 'hra', label: headers?.hra || 'HRA', getVal: (r) => r.earnedHra, getTot: () => t.earnedHra },
+    { key: 'conveyance', label: headers?.conveyance || 'Conv.', getVal: (r) => r.earnedConveyance, getTot: () => t.earnedConveyance },
+    { key: 'otherAllowance', label: headers?.otherAllowance || 'Other', getVal: (r) => r.earnedOther, getTot: () => t.earnedOther },
+    { key: 'overtime', label: headers?.overtime || 'OT Amt', getVal: (r) => r.otAmount, getTot: () => t.otAmount },
+    { key: 'incentive', label: headers?.incentive || 'Incentive', getVal: (r) => r.incentive, getTot: () => t.incentive },
+    { key: 'arrear', label: headers?.arrear || 'Arrear', getVal: (r) => r.arrear, getTot: () => t.arrear },
+  ];
+  const stdEarnDefs = allStdEarnDefs.filter((d) => show(d.key));
+
+  const allStdDedDefs: StdHeadDef[] = [
+    { key: 'pf', label: headers?.pf || 'PF (EE)', getVal: (r) => r.pfEmployee, getTot: () => t.pfEmployee },
+    { key: 'esic', label: headers?.esic || 'ESIC (EE)', getVal: (r) => r.esicEmployee, getTot: () => t.esicEmployee },
+    { key: 'lwf', label: headers?.lwf || 'LWF (EE)', getVal: (r) => r.lwfEmployee, getTot: () => t.lwfEmployee },
+    { key: 'advance', label: headers?.advance || 'Advance', getVal: (r) => r.advance, getTot: () => t.advance },
+    { key: 'fine', label: headers?.fine || 'Fine', getVal: (r) => r.fine, getTot: () => t.fine },
+    { key: 'damageLoss', label: headers?.damageLoss || 'Damage', getVal: (r) => r.damageLoss, getTot: () => t.damageLoss },
+    { key: 'tds', label: headers?.tds || 'TDS', getVal: (r) => r.tds, getTot: () => t.tds },
+    { key: 'otherDeduction', label: headers?.otherDeduction || 'Other Ded.', getVal: (r) => r.otherDeduction, getTot: () => t.otherDeduction },
+  ];
+  const stdDedDefs = allStdDedDefs.filter((d) => show(d.key));
+
   const aoa: (string | number)[][] = [
     [company.name],
     [`${company.address}, ${company.city}, ${company.state} - ${company.pincode} | GSTIN: ${company.gstin} | PF: ${company.pfCode} | ESIC: ${company.esicCode}`],
@@ -68,24 +104,10 @@ function buildSalarySheetAOA(
       'NCP Days',
       'OT Hrs',
       'Fixed Gross',
-      headers?.basic || 'Basic',
-      headers?.da || 'DA',
-      headers?.hra || 'HRA',
-      headers?.conveyance || 'Conv.',
-      headers?.otherAllowance || 'Other',
-      headers?.overtime || 'OT Amt',
-      headers?.incentive || 'Incentive',
-      headers?.arrear || 'Arrear',
+      ...stdEarnDefs.map((d) => d.label),
       ...customEarnCols.map((c) => c.label),
       'Gross Wages',
-      headers?.pf || 'PF (EE)',
-      headers?.esic || 'ESIC (EE)',
-      headers?.lwf || 'LWF (EE)',
-      headers?.advance || 'Advance',
-      headers?.fine || 'Fine',
-      headers?.damageLoss || 'Damage',
-      headers?.tds || 'TDS',
-      headers?.otherDeduction || 'Other Ded.',
+      ...stdDedDefs.map((d) => d.label),
       ...customDedCols.map((c) => c.label),
       'Total Ded.',
       'Net Payable',
@@ -118,24 +140,10 @@ function buildSalarySheetAOA(
       r.ncpDays,
       r.otHours,
       r.fixedGross,
-      r.earnedBasic,
-      r.earnedDa,
-      r.earnedHra,
-      r.earnedConveyance,
-      r.earnedOther,
-      r.otAmount,
-      r.incentive,
-      r.arrear,
+      ...stdEarnDefs.map((d) => d.getVal(r)),
       ...customEarnCols.map((c) => Number(cv[c.id]) || 0),
       r.grossWages,
-      r.pfEmployee,
-      r.esicEmployee,
-      r.lwfEmployee,
-      r.advance,
-      r.fine,
-      r.damageLoss,
-      r.tds,
-      r.otherDeduction,
+      ...stdDedDefs.map((d) => d.getVal(r)),
       ...customDedCols.map((c) => Number(cv[c.id]) || 0),
       r.totalDeductions,
       r.netPayable,
@@ -166,26 +174,12 @@ function buildSalarySheetAOA(
     t.ncpDays,
     t.otHours,
     t.fixedGross,
-    t.earnedBasic,
-    t.earnedDa,
-    t.earnedHra,
-    t.earnedConveyance,
-    t.earnedOther,
-    t.otAmount,
-    t.incentive,
-    t.arrear,
+    ...stdEarnDefs.map((d) => d.getTot()),
     ...customEarnCols.map((c) =>
       rows.reduce((s, r) => s + (Number(r.attendance.customValues?.[c.id]) || 0), 0)
     ),
     t.grossWages,
-    t.pfEmployee,
-    t.esicEmployee,
-    t.lwfEmployee,
-    t.advance,
-    t.fine,
-    t.damageLoss,
-    t.tds,
-    t.otherDeduction,
+    ...stdDedDefs.map((d) => d.getTot()),
     ...customDedCols.map((c) =>
       rows.reduce((s, r) => s + (Number(r.attendance.customValues?.[c.id]) || 0), 0)
     ),
@@ -823,4 +817,279 @@ export function exportEsicCsv(rows: ComputedPayrollRow[], monthKey: string) {
   a.download = `ESIC_Monthly_Upload_${monthKey}.csv`;
   a.click();
   URL.revokeObjectURL(url);
+}
+
+export function filterBtrRows(rows: ComputedPayrollRow[], opts: BtrExportOptions): ComputedPayrollRow[] {
+  return rows.filter((r) => {
+    if (opts.skipZeroNet && r.netPayable <= 0) return false;
+    if (opts.skipInvalidBank && (!r.employee.bankAccount?.trim() || !r.employee.ifsc?.trim())) {
+      return false;
+    }
+    return true;
+  });
+}
+
+function buildBtrAOA(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string,
+  opts: BtrExportOptions
+): (string | number)[][] {
+  const btrRows = filterBtrRows(rows, opts);
+  const totalNet = btrRows.reduce((s, r) => s + r.netPayable, 0);
+  const payDate = formatDateIN(opts.paymentDate);
+
+  if (opts.format === 'hdfc') {
+    const aoa: (string | number)[][] = [
+      ['Transaction Type', 'Beneficiary Code', 'Beneficiary Account Number', 'Instrument Amount', 'Beneficiary Name', 'Payment Date', 'IFSC Code', 'Beneficiary Bank', 'Email ID', 'Customer Ref / Narration'],
+    ];
+    btrRows.forEach((r) => {
+      const txnType = r.employee.ifsc?.toUpperCase().startsWith('HDFC') ? 'I' : 'N';
+      aoa.push([
+        txnType,
+        r.employee.empCode,
+        r.employee.bankAccount,
+        r.netPayable,
+        r.employee.name,
+        payDate,
+        r.employee.ifsc.toUpperCase(),
+        r.employee.bankName,
+        r.employee.email || '',
+        opts.narration || `SALARY ${getMonthLabel(monthKey)}`,
+      ]);
+    });
+    return aoa;
+  }
+
+  if (opts.format === 'icici') {
+    const aoa: (string | number)[][] = [
+      ['PYMT_PROD_TYPE_CODE', 'PYMT_MODE', 'DEBIT_ACC_NO', 'BNF_NAME', 'BENE_ACC_NO', 'BENE_IFSC', 'AMOUNT', 'PYMT_DATE', 'REMARK', 'REF_ID'],
+    ];
+    btrRows.forEach((r) => {
+      const isIcici = r.employee.ifsc?.toUpperCase().startsWith('ICIC');
+      aoa.push([
+        'PAB_VENDOR',
+        isIcici ? 'FT' : 'NEFT',
+        opts.debitAccountNo || company.bankAccount,
+        r.employee.name,
+        r.employee.bankAccount,
+        r.employee.ifsc.toUpperCase(),
+        r.netPayable,
+        payDate,
+        opts.narration || `SALARY ${monthKey}`,
+        `${r.employee.empCode}-${monthKey}`,
+      ]);
+    });
+    return aoa;
+  }
+
+  if (opts.format === 'sbi') {
+    const aoa: (string | number)[][] = [
+      ['Sr No', 'Debit Account No', 'Beneficiary Name', 'Beneficiary Account No', 'IFSC Code', 'Amount', 'Value Date', 'Payment Mode', 'Remarks'],
+    ];
+    btrRows.forEach((r, idx) => {
+      const isSbi = r.employee.ifsc?.toUpperCase().startsWith('SBIN');
+      aoa.push([
+        idx + 1,
+        opts.debitAccountNo || company.bankAccount,
+        r.employee.name,
+        r.employee.bankAccount,
+        r.employee.ifsc.toUpperCase(),
+        r.netPayable,
+        payDate,
+        isSbi ? 'INTRA' : 'NEFT',
+        opts.narration || `SALARY ${getMonthLabel(monthKey)}`,
+      ]);
+    });
+    return aoa;
+  }
+
+  const aoa: (string | number)[][] = [
+    [`${company.name} — BANK TRANSFER REPORT (BTR / NEFT-RTGS)`],
+    [`Site: ${clientName} | Month: ${getMonthLabel(monthKey)} | Debit A/C: ${opts.debitAccountNo || company.bankAccount || '—'} | Value Date: ${payDate}`],
+    [],
+    ['Sr', 'Emp Code', 'Beneficiary Name', 'Department', 'Bank Name', 'Bank Account No', 'IFSC Code', 'Mode', 'Net Payable (INR)', 'Narration / Ref'],
+  ];
+  btrRows.forEach((r, idx) => {
+    aoa.push([
+      idx + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.bankName,
+      r.employee.bankAccount,
+      r.employee.ifsc.toUpperCase(),
+      r.attendance.paymentMode || 'NEFT',
+      r.netPayable,
+      opts.narration || `SALARY ${getMonthLabel(monthKey)}`,
+    ]);
+  });
+  aoa.push(['', 'TOTAL', `${btrRows.length} Employees`, '', '', '', '', '', totalNet, '']);
+  return aoa;
+}
+
+export function exportBtrExcel(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string,
+  opts: BtrExportOptions
+) {
+  const wb = XLSX.utils.book_new();
+  const aoa = buildBtrAOA(rows, company, clientName, monthKey, opts);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  setAutoColWidths(ws, aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'BTR Payout');
+  downloadWorkbook(wb, `BTR_${opts.format.toUpperCase()}_${monthKey}.xlsx`);
+}
+
+export function exportBtrCsv(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string,
+  opts: BtrExportOptions
+) {
+  const aoa = buildBtrAOA(rows, company, clientName, monthKey, opts);
+  const escape = (v: string | number) => {
+    const s = String(v ?? '');
+    return s.includes(',') || s.includes('"') || s.includes('\n') ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const csv = aoa.map((row) => row.map(escape).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `BTR_${opts.format.toUpperCase()}_${monthKey}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export function exportOtSheetExcel(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const wb = XLSX.utils.book_new();
+  const workHours = company.workingHoursPerDay || 8;
+  const otRows = rows.filter((r) => r.otHours > 0 || r.otAmount > 0);
+  const target = otRows.length > 0 ? otRows : rows;
+  const aoa: (string | number)[][] = [
+    [`${company.name} — OVERTIME (OT) REGISTER SHEET`],
+    [`Site: ${clientName} | Month: ${getMonthLabel(monthKey)} | Shift Hours/Day: ${workHours}`],
+    [],
+    ['Sr', 'Emp Code', 'Employee Name', 'Department', 'Designation', 'Fixed Basic+DA', 'Hourly Rate', 'OT Multiplier', 'OT Hours', 'OT Amount (INR)', 'Bank A/C', 'IFSC'],
+  ];
+  let totalHrs = 0;
+  let totalAmt = 0;
+  target.forEach((r, idx) => {
+    const hourly = Number(((r.fixedBasic + r.fixedDa) / (26 * workHours)).toFixed(2));
+    totalHrs += r.otHours;
+    totalAmt += r.otAmount;
+    aoa.push([
+      idx + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.designation,
+      r.fixedBasic + r.fixedDa,
+      hourly,
+      `${r.employee.statutory.overtimeMultiplier || 2}x`,
+      r.otHours,
+      r.otAmount,
+      r.employee.bankAccount,
+      r.employee.ifsc,
+    ]);
+  });
+  aoa.push(['', 'TOTAL', `${target.length} Employees`, '', '', '', '', '', totalHrs, totalAmt, '', '']);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  setAutoColWidths(ws, aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'OT Sheet');
+  downloadWorkbook(wb, `OT_Sheet_${monthKey}.xlsx`);
+}
+
+export function exportAttendanceSheetExcel(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const wb = XLSX.utils.book_new();
+  const days = getDaysInMonth(monthKey);
+  const dayHeaders = Array.from({ length: days }, (_, i) => String(i + 1));
+  const aoa: (string | number)[][] = [
+    [`${company.name} — ATTENDANCE SHEET / MUSTER ROLL (FORM XVI)`],
+    [`Site: ${clientName} | Month: ${getMonthLabel(monthKey)} | Legend: P=Present, A=Absent, WO=Week Off, H=Holiday, L=Leave, HD=Half Day`],
+    [],
+    ['Sr', 'Emp Code', 'Employee Name', 'Department', ...dayHeaders, 'Present', 'WO', 'Holiday', 'Leave', 'Half Day', 'Absent', 'Paid Days', 'OT Hrs'],
+  ];
+  rows.forEach((r, idx) => {
+    const marks = Array.from({ length: days }, (_, d) => (r.attendance.dailyMarks?.[d] || 'P').toUpperCase());
+    const pCnt = marks.filter((m) => m === 'P').length;
+    const woCnt = marks.filter((m) => m === 'WO').length;
+    const hCnt = marks.filter((m) => m === 'H' || m === 'PH').length;
+    const lCnt = marks.filter((m) => m === 'L' || m === 'EL' || m === 'CL' || m === 'SL').length;
+    const hdCnt = marks.filter((m) => m === 'HD').length;
+    const aCnt = marks.filter((m) => m === 'A').length;
+    aoa.push([
+      idx + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      ...marks,
+      pCnt,
+      woCnt,
+      hCnt,
+      lCnt,
+      hdCnt,
+      aCnt,
+      r.paidDays,
+      r.otHours,
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  setAutoColWidths(ws, aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'Attendance Sheet');
+  downloadWorkbook(wb, `Attendance_Sheet_${monthKey}.xlsx`);
+}
+
+export function exportBonusSheetExcel(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const wb = XLSX.utils.book_new();
+  const aoa: (string | number)[][] = [
+    [`${company.name} — STATUTORY BONUS SHEET (PAYMENT OF BONUS ACT)`],
+    [`Site: ${clientName} | Month: ${getMonthLabel(monthKey)} | Note: Monthly Provision & Annualized Estimate`],
+    [],
+    ['Sr', 'Emp Code', 'Employee Name', 'Department', 'Designation', 'Paid Days', 'Earned Basic+DA', 'Bonus Rate %', 'Monthly Bonus (INR)', 'Annualized Est. (×12)'],
+  ];
+  let totalBasicDa = 0;
+  let totalMonthlyBonus = 0;
+  rows.forEach((r, idx) => {
+    const basicDa = r.earnedBasic + r.earnedDa;
+    totalBasicDa += basicDa;
+    totalMonthlyBonus += r.bonusAmount;
+    aoa.push([
+      idx + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.designation,
+      r.paidDays,
+      basicDa,
+      r.employee.statutory.bonusPercent ?? 8.33,
+      r.bonusAmount,
+      r.bonusAmount * 12,
+    ]);
+  });
+  aoa.push(['', 'TOTAL', `${rows.length} Employees`, '', '', '', totalBasicDa, '', totalMonthlyBonus, totalMonthlyBonus * 12]);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  setAutoColWidths(ws, aoa);
+  XLSX.utils.book_append_sheet(wb, ws, 'Bonus Sheet');
+  downloadWorkbook(wb, `Bonus_Sheet_${monthKey}.xlsx`);
 }

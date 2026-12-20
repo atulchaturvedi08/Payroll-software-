@@ -1,37 +1,235 @@
 import React, { useState } from 'react';
-import { Plus, RotateCcw, SlidersHorizontal, Trash2, X } from 'lucide-react';
+import { Plus, RotateCcw, SlidersHorizontal, Trash2, Undo2, X } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
-import type { CustomPayrollColumn, PayrollHeadersConfig } from '../../types/payroll';
+import type {
+  CustomPayrollColumn,
+  PayrollHeadersConfig,
+  PayrollStandardHeadKey,
+} from '../../types/payroll';
 
 interface PayrollHeadersModalProps {
   onClose: () => void;
 }
+
+const EARNING_HEADS: { key: PayrollStandardHeadKey; hint: string }[] = [
+  { key: 'basic', hint: 'Basic' },
+  { key: 'da', hint: 'DA' },
+  { key: 'hra', hint: 'HRA' },
+  { key: 'conveyance', hint: 'Conveyance' },
+  { key: 'otherAllowance', hint: 'Other Allowance' },
+  { key: 'overtime', hint: 'Overtime' },
+  { key: 'incentive', hint: 'Incentive' },
+  { key: 'arrear', hint: 'Arrear' },
+];
+
+const DEDUCTION_HEADS: { key: PayrollStandardHeadKey; hint: string }[] = [
+  { key: 'pf', hint: 'PF (EE)' },
+  { key: 'esic', hint: 'ESIC (EE)' },
+  { key: 'lwf', hint: 'LWF (EE)' },
+  { key: 'advance', hint: 'Advance' },
+  { key: 'fine', hint: 'Fine' },
+  { key: 'damageLoss', hint: 'Damage / Loss' },
+  { key: 'tds', hint: 'TDS' },
+  { key: 'otherDeduction', hint: 'Other Ded.' },
+];
 
 export const PayrollHeadersModal: React.FC<PayrollHeadersModalProps> = ({ onClose }) => {
   const { state, updatePayrollHeaders, resetPayrollHeaders } = usePayroll();
   const [draft, setDraft] = useState<PayrollHeadersConfig>({
     ...state.payrollHeaders,
     customColumns: state.payrollHeaders.customColumns.map((c) => ({ ...c })),
+    hiddenHeads: [...(state.payrollHeaders.hiddenHeads || [])],
   });
-  const [newColLabel, setNewColLabel] = useState('');
-  const [newColType, setNewColType] = useState<'earning' | 'deduction'>('earning');
+  const [newEarnLabel, setNewEarnLabel] = useState('');
+  const [newDedLabel, setNewDedLabel] = useState('');
 
-  const handleAddCustomCol = () => {
-    const label = newColLabel.trim();
+  const hiddenSet = new Set<PayrollStandardHeadKey>(draft.hiddenHeads || []);
+
+  const toggleHideHead = (key: PayrollStandardHeadKey) => {
+    setDraft((prev) => {
+      const current = new Set<PayrollStandardHeadKey>(prev.hiddenHeads || []);
+      if (current.has(key)) current.delete(key);
+      else current.add(key);
+      return { ...prev, hiddenHeads: Array.from(current) };
+    });
+  };
+
+  const addHead = (type: 'earning' | 'deduction') => {
+    const label = (type === 'earning' ? newEarnLabel : newDedLabel).trim();
     if (!label) return;
     const col: CustomPayrollColumn = {
-      id: `cust_${Date.now()}`,
+      id: `cust_${type === 'earning' ? 'e' : 'd'}_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
       label,
-      type: newColType,
+      type,
       enabled: true,
     };
     setDraft((prev) => ({ ...prev, customColumns: [...prev.customColumns, col] }));
-    setNewColLabel('');
+    if (type === 'earning') setNewEarnLabel('');
+    else setNewDedLabel('');
   };
+
+  const customEarnings = draft.customColumns.filter((c) => c.type === 'earning');
+  const customDeductions = draft.customColumns.filter((c) => c.type === 'deduction');
 
   const handleSave = () => {
     updatePayrollHeaders(draft);
     onClose();
+  };
+
+  const renderSection = (
+    title: string,
+    accentClass: string,
+    stdHeads: { key: PayrollStandardHeadKey; hint: string }[],
+    customHeads: CustomPayrollColumn[],
+    type: 'earning' | 'deduction',
+    newLabel: string,
+    setNewLabel: (v: string) => void,
+    placeholder: string
+  ) => {
+    const activeStd = stdHeads.filter((h) => !hiddenSet.has(h.key));
+    const hiddenStd = stdHeads.filter((h) => hiddenSet.has(h.key));
+
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className={`text-xs font-bold uppercase tracking-wider ${accentClass}`}>
+            {title}
+          </h3>
+          <span className="text-[11px] text-slate-500">
+            {activeStd.length + customHeads.filter((c) => c.enabled).length} active heads
+          </span>
+        </div>
+
+        {/* Standard Heads (Rename or Delete/Remove) */}
+        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          {activeStd.map(({ key, hint }) => (
+            <div
+              key={key}
+              className="rounded-md border border-slate-200 bg-white p-2 focus-within:border-blue-900"
+            >
+              <div className="mb-1 flex items-center justify-between gap-1">
+                <span className="text-[10px] font-medium text-slate-400">{hint}</span>
+                <button
+                  type="button"
+                  onClick={() => toggleHideHead(key)}
+                  title={`Remove ${hint} head`}
+                  className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+              <input
+                value={draft[key]}
+                onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                className="w-full bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
+              />
+            </div>
+          ))}
+        </div>
+
+        {/* Deleted / Removed Standard Heads (Quick Restore) */}
+        {hiddenStd.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md border border-dashed border-slate-300 bg-slate-50 px-3 py-2">
+            <span className="text-[11px] font-medium text-slate-500 mr-1">Removed:</span>
+            {hiddenStd.map(({ key, hint }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => toggleHideHead(key)}
+                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:border-blue-900 hover:text-blue-900"
+              >
+                <Undo2 className="h-3 w-3" />
+                Restore {hint}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Custom Added Heads in this section */}
+        {customHeads.length > 0 && (
+          <div className="space-y-1.5">
+            {customHeads.map((col) => (
+              <div
+                key={col.id}
+                className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs"
+              >
+                <label className="flex items-center gap-2 flex-1 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={col.enabled}
+                    onChange={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        customColumns: prev.customColumns.map((c) =>
+                          c.id === col.id ? { ...c, enabled: !c.enabled } : c
+                        ),
+                      }))
+                    }
+                    className="h-3.5 w-3.5 rounded border-slate-300 text-blue-900"
+                  />
+                  <input
+                    value={col.label}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        customColumns: prev.customColumns.map((c) =>
+                          c.id === col.id ? { ...c, label: e.target.value } : c
+                        ),
+                      }))
+                    }
+                    className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium"
+                  />
+                </label>
+                <span className="shrink-0 text-[10px] font-semibold uppercase text-slate-500">
+                  Custom
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      customColumns: prev.customColumns.filter((c) => c.id !== col.id),
+                    }))
+                  }
+                  title={`Delete ${col.label}`}
+                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Inline Add New Head */}
+        <div className="flex items-center gap-2">
+          <input
+            value={newLabel}
+            onChange={(e) => setNewLabel(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                addHead(type);
+              }
+            }}
+            placeholder={placeholder}
+            className="flex-1 rounded-md border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-900 focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => addHead(type)}
+            className={`inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap ${
+              type === 'earning'
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-red-700 hover:bg-red-800'
+            }`}
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add {type === 'earning' ? 'Earning' : 'Deduction'} Head
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -46,10 +244,10 @@ export const PayrollHeadersModal: React.FC<PayrollHeadersModalProps> = ({ onClos
             <SlidersHorizontal className="h-5 w-5 text-blue-900" />
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Customize Earning & Deduction Headers
+                Modify Salary Heads (Earnings & Deductions)
               </h2>
               <p className="text-xs text-slate-500">
-                Renamed labels & custom columns apply across Payroll Grid, Bulk Excel, Salary Slips & Sheets
+                Add, rename, or remove any Earning or Deduction head. Changes apply across Payroll, Slips, Sheets & Excel.
               </p>
             </div>
           </div>
@@ -59,149 +257,27 @@ export const PayrollHeadersModal: React.FC<PayrollHeadersModalProps> = ({ onClos
         </div>
 
         <div className="overflow-y-auto p-5 space-y-6">
-          {/* Standard Earning Headers */}
-          <div>
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-emerald-800">
-              Earning Headers
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {([
-                ['basic', 'Basic'],
-                ['da', 'DA'],
-                ['hra', 'HRA'],
-                ['conveyance', 'Conveyance'],
-                ['otherAllowance', 'Other Allowance'],
-                ['overtime', 'Overtime'],
-                ['incentive', 'Incentive'],
-                ['arrear', 'Arrear'],
-              ] as [keyof Omit<PayrollHeadersConfig, 'customColumns'>, string][]).map(([key, hint]) => (
-                <label key={key} className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-500">{hint}</span>
-                  <input
-                    value={draft[key]}
-                    onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-900 focus:outline-none"
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
+          {renderSection(
+            'Earning Heads (+)',
+            'text-emerald-800',
+            EARNING_HEADS,
+            customEarnings,
+            'earning',
+            newEarnLabel,
+            setNewEarnLabel,
+            'New earning head (e.g. Attendance Bonus, Night Shift, Special Allow.)'
+          )}
 
-          {/* Standard Deduction Headers */}
-          <div className="border-t border-slate-200 pt-4">
-            <h3 className="mb-3 text-xs font-bold uppercase tracking-wider text-red-800">
-              Deduction Headers
-            </h3>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {([
-                ['pf', 'PF (EE)'],
-                ['esic', 'ESIC (EE)'],
-                ['lwf', 'LWF (EE)'],
-                ['advance', 'Advance'],
-                ['fine', 'Fine'],
-                ['damageLoss', 'Damage / Loss'],
-                ['tds', 'TDS'],
-                ['otherDeduction', 'Other Ded.'],
-              ] as [keyof Omit<PayrollHeadersConfig, 'customColumns'>, string][]).map(([key, hint]) => (
-                <label key={key} className="block">
-                  <span className="mb-1 block text-[11px] font-medium text-slate-500">{hint}</span>
-                  <input
-                    value={draft[key]}
-                    onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
-                    className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-900 focus:border-blue-900 focus:outline-none"
-                  />
-                </label>
-              ))}
-            </div>
-          </div>
-
-          {/* Extra Custom Columns */}
-          <div className="border-t border-slate-200 pt-4 space-y-3">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-              Custom Extra Columns (e.g. Night Shift Allowance, Canteen, Uniform)
-            </h3>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                value={newColLabel}
-                onChange={(e) => setNewColLabel(e.target.value)}
-                placeholder="Column label (e.g. Attendance Bonus)"
-                className="flex-1 min-w-[200px] rounded-md border border-slate-300 px-3 py-1.5 text-xs focus:border-blue-900 focus:outline-none"
-              />
-              <select
-                value={newColType}
-                onChange={(e) => setNewColType(e.target.value as 'earning' | 'deduction')}
-                className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium"
-              >
-                <option value="earning">Earning (+)</option>
-                <option value="deduction">Deduction (-)</option>
-              </select>
-              <button
-                type="button"
-                onClick={handleAddCustomCol}
-                className="inline-flex items-center gap-1 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                Add Column
-              </button>
-            </div>
-
-            {draft.customColumns.length > 0 && (
-              <div className="space-y-2">
-                {draft.customColumns.map((col) => (
-                  <div
-                    key={col.id}
-                    className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs"
-                  >
-                    <label className="flex items-center gap-2.5 flex-1 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={col.enabled}
-                        onChange={() =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            customColumns: prev.customColumns.map((c) =>
-                              c.id === col.id ? { ...c, enabled: !c.enabled } : c
-                            ),
-                          }))
-                        }
-                        className="h-4 w-4 rounded border-slate-300 text-blue-900"
-                      />
-                      <input
-                        value={col.label}
-                        onChange={(e) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            customColumns: prev.customColumns.map((c) =>
-                              c.id === col.id ? { ...c, label: e.target.value } : c
-                            ),
-                          }))
-                        }
-                        className="flex-1 rounded border border-slate-300 bg-white px-2 py-1 text-xs font-medium"
-                      />
-                    </label>
-                    <span
-                      className={`shrink-0 text-[11px] font-semibold uppercase ${
-                        col.type === 'earning' ? 'text-emerald-700' : 'text-red-700'
-                      }`}
-                    >
-                      {col.type}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          customColumns: prev.customColumns.filter((c) => c.id !== col.id),
-                        }))
-                      }
-                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-700"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
+          <div className="border-t border-slate-200 pt-5">
+            {renderSection(
+              'Deduction Heads (-)',
+              'text-red-800',
+              DEDUCTION_HEADS,
+              customDeductions,
+              'deduction',
+              newDedLabel,
+              setNewDedLabel,
+              'New deduction head (e.g. Canteen, Uniform, Loan EMI, Transport)'
             )}
           </div>
         </div>
@@ -231,7 +307,7 @@ export const PayrollHeadersModal: React.FC<PayrollHeadersModalProps> = ({ onClos
               onClick={handleSave}
               className="rounded-md bg-blue-900 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800"
             >
-              Save Headers
+              Save Salary Heads
             </button>
           </div>
         </div>

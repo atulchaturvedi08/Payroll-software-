@@ -56,6 +56,9 @@ export function normalizeWorkspaceState(
       customColumns: Array.isArray(raw.payrollHeaders?.customColumns)
         ? raw.payrollHeaders.customColumns
         : [],
+      hiddenHeads: Array.isArray(raw.payrollHeaders?.hiddenHeads)
+        ? raw.payrollHeaders.hiddenHeads
+        : [],
     },
     principalParties,
     clients,

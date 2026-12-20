@@ -3,6 +3,7 @@ import {
   LayoutDashboard,
   Users,
   UserPlus,
+  Banknote,
   CalendarClock,
   FileText,
   Table2,
@@ -42,6 +43,7 @@ const NAV_GROUPS: NavGroup[] = [
       { id: 'slips', label: 'Salary Slips (1–4/pg)', icon: FileText },
       { id: 'salary-sheet', label: 'Salary Sheet', icon: Table2 },
       { id: 'wages-sheet', label: 'Wages Sheet (8/pg)', icon: ClipboardList },
+      { id: 'btr-sheets', label: 'BTR & All Sheets', icon: Banknote },
     ],
   },
   {

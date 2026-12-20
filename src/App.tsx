@@ -12,6 +12,7 @@ import { PayrollGridView } from './components/views/PayrollGridView';
 import { SalarySlipsView } from './components/views/SalarySlipsView';
 import { SalarySheetView } from './components/views/SalarySheetView';
 import { WagesSheetView } from './components/views/WagesSheetView';
+import { SheetsAndBtrView } from './components/views/SheetsAndBtrView';
 import { ChallanView } from './components/views/ChallanView';
 import { ComplianceFormsView } from './components/views/ComplianceFormsView';
 import { SummaryView } from './components/views/SummaryView';
@@ -35,6 +36,7 @@ const ROUTE_LABELS: Record<string, string> = {
   slips: 'Salary Slips (1–4 / page)',
   'salary-sheet': 'Salary Sheet',
   'wages-sheet': 'Wages Sheet (8 / page)',
+  'btr-sheets': 'BTR & All Sheets',
   'pf-challan': 'PF Challan',
   'esic-challan': 'ESIC Challan',
   'lwf-challan': 'Haryana LWF Challan',
@@ -101,6 +103,8 @@ const WorkspaceShell: React.FC<WorkspaceShellProps> = ({
         return <SalarySheetView />;
       case 'wages-sheet':
         return <WagesSheetView />;
+      case 'btr-sheets':
+        return <SheetsAndBtrView />;
       case 'pf-challan':
         return <ChallanView kind="pf" />;
       case 'esic-challan':

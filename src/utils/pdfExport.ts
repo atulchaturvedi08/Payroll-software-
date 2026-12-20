@@ -1,6 +1,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
+  BtrExportOptions,
   ChallanMeta,
   ClientSite,
   CompanyProfile,
@@ -18,6 +19,7 @@ import {
 import {
   formatDateIN,
   formatNumberIN,
+  getDaysInMonth,
   getMonthLabel,
   maskAadhaar,
   numberToIndianWords,
@@ -953,4 +955,185 @@ export function exportOnboardingDocPdf(
   doc.text(`For ${company.name} — Authorized Signatory`, 198, 272, { align: 'right' });
 
   doc.save(`${docTitle.replace(/[^a-zA-Z0-9]+/g, '_')}_${employee.empCode}.pdf`);
+}
+
+export function exportBtrPdf(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string,
+  opts: BtrExportOptions
+) {
+  const btrRows = rows.filter((r) => {
+    if (opts.skipZeroNet && r.netPayable <= 0) return false;
+    if (opts.skipInvalidBank && (!r.employee.bankAccount?.trim() || !r.employee.ifsc?.trim())) {
+      return false;
+    }
+    return true;
+  });
+  const totalNet = btrRows.reduce((s, r) => s + r.netPayable, 0);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  drawPdfHeader(
+    doc,
+    `BANK TRANSFER REPORT (BTR — ${opts.format.toUpperCase()})`,
+    `Site: ${clientName} | Month: ${getMonthLabel(monthKey)} | Debit A/C: ${opts.debitAccountNo || company.bankAccount || '—'} | Value Date: ${formatDateIN(opts.paymentDate)}`,
+    company
+  );
+
+  autoTable(doc, {
+    startY: 34,
+    margin: { left: 10, right: 10 },
+    theme: 'grid',
+    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.3 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 7.8 },
+    head: [['Sr', 'Emp Code', 'Beneficiary Name', 'Department', 'Bank Name', 'Account No', 'IFSC', 'Mode', 'Net Payable (Rs.)']],
+    body: btrRows.map((r, i) => [
+      i + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.bankName || '—',
+      r.employee.bankAccount || 'MISSING',
+      r.employee.ifsc?.toUpperCase() || 'MISSING',
+      r.attendance.paymentMode || 'NEFT',
+      formatNumberIN(r.netPayable),
+    ]),
+    foot: [['', 'TOTAL', `${btrRows.length} Beneficiaries`, '', '', '', '', '', rs(totalNet)]],
+    columnStyles: { 8: { halign: 'right' } },
+  });
+
+  const endY = ((doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 120) + 10;
+  doc.setFontSize(8);
+  doc.setTextColor(51, 65, 85);
+  doc.text(`Amount in Words: ${numberToIndianWords(totalNet)}`, 10, Math.min(190, endY));
+  doc.text(`Narration: ${opts.narration || `SALARY ${getMonthLabel(monthKey)}`}`, 10, Math.min(196, endY + 6));
+  doc.text(`Authorized Signatory (${company.name})`, 287, Math.min(196, endY + 12), { align: 'right' });
+
+  doc.save(`BTR_${opts.format.toUpperCase()}_${monthKey}.pdf`);
+}
+
+export function exportOtSheetPdf(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const workHours = company.workingHoursPerDay || 8;
+  const otRows = rows.filter((r) => r.otHours > 0 || r.otAmount > 0);
+  const target = otRows.length > 0 ? otRows : rows;
+  const totalHrs = target.reduce((s, r) => s + r.otHours, 0);
+  const totalAmt = target.reduce((s, r) => s + r.otAmount, 0);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  drawPdfHeader(
+    doc,
+    `OVERTIME (OT) REGISTER — ${getMonthLabel(monthKey).toUpperCase()}`,
+    `Site: ${clientName} | Shift Hours/Day: ${workHours} | Total OT: ${totalHrs} hrs`,
+    company
+  );
+
+  autoTable(doc, {
+    startY: 34,
+    margin: { left: 10, right: 10 },
+    theme: 'grid',
+    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.3 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 7.8 },
+    head: [['Sr', 'Code', 'Employee Name', 'Department', 'Designation', 'Fixed Basic+DA', 'Hourly Rate', 'Mult.', 'OT Hrs', 'OT Amt (Rs.)']],
+    body: target.map((r, i) => [
+      i + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.designation,
+      formatNumberIN(r.fixedBasic + r.fixedDa),
+      ((r.fixedBasic + r.fixedDa) / (26 * workHours)).toFixed(2),
+      `${r.employee.statutory.overtimeMultiplier || 2}x`,
+      r.otHours,
+      formatNumberIN(r.otAmount),
+    ]),
+    foot: [['', 'TOTAL', `${target.length} Employees`, '', '', '', '', '', totalHrs, rs(totalAmt)]],
+    columnStyles: { 5: { halign: 'right' }, 6: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' } },
+  });
+
+  doc.save(`OT_Sheet_${monthKey}.pdf`);
+}
+
+export function exportAttendanceSheetPdf(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const days = getDaysInMonth(monthKey);
+  const dayHeaders = Array.from({ length: days }, (_, i) => String(i + 1));
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  drawPdfHeader(
+    doc,
+    `ATTENDANCE SHEET / MUSTER ROLL — ${getMonthLabel(monthKey).toUpperCase()}`,
+    `Site: ${clientName} | P=Present, A=Absent, WO=Week Off, H=Holiday, L=Leave, HD=Half Day`,
+    company
+  );
+
+  autoTable(doc, {
+    startY: 34,
+    margin: { left: 6, right: 6 },
+    theme: 'grid',
+    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 5.5, cellPadding: 0.8, halign: 'center' },
+    bodyStyles: { fontSize: 5.2, cellPadding: 0.8, halign: 'center' },
+    head: [['Code', 'Name', ...dayHeaders, 'Paid', 'OT']],
+    body: rows.map((r) => [
+      r.employee.empCode,
+      r.employee.name.slice(0, 18),
+      ...Array.from({ length: days }, (_, d) => (r.attendance.dailyMarks?.[d] || 'P').toUpperCase()),
+      r.paidDays,
+      r.otHours,
+    ]),
+    columnStyles: { 1: { halign: 'left', cellWidth: 28 } },
+  });
+
+  doc.save(`Attendance_Sheet_${monthKey}.pdf`);
+}
+
+export function exportBonusSheetPdf(
+  rows: ComputedPayrollRow[],
+  company: CompanyProfile,
+  clientName: string,
+  monthKey: string
+) {
+  const totalBasicDa = rows.reduce((s, r) => s + r.earnedBasic + r.earnedDa, 0);
+  const totalBonus = rows.reduce((s, r) => s + r.bonusAmount, 0);
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  drawPdfHeader(
+    doc,
+    `STATUTORY BONUS SHEET — ${getMonthLabel(monthKey).toUpperCase()}`,
+    `Site: ${clientName} | Payment of Bonus Act Provision & Annualized Estimate`,
+    company
+  );
+
+  autoTable(doc, {
+    startY: 34,
+    margin: { left: 10, right: 10 },
+    theme: 'grid',
+    headStyles: { fillColor: [30, 58, 138], textColor: 255, fontSize: 7.5 },
+    bodyStyles: { fontSize: 7.3 },
+    footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold', fontSize: 7.8 },
+    head: [['Sr', 'Code', 'Employee Name', 'Department', 'Designation', 'Paid Days', 'Earned Basic+DA', 'Bonus %', 'Monthly Bonus', 'Annual Est. (x12)']],
+    body: rows.map((r, i) => [
+      i + 1,
+      r.employee.empCode,
+      r.employee.name,
+      r.employee.department,
+      r.employee.designation,
+      r.paidDays,
+      formatNumberIN(r.earnedBasic + r.earnedDa),
+      `${r.employee.statutory.bonusPercent ?? 8.33}%`,
+      formatNumberIN(r.bonusAmount),
+      formatNumberIN(r.bonusAmount * 12),
+    ]),
+    foot: [['', 'TOTAL', `${rows.length} Employees`, '', '', '', rs(totalBasicDa), '', rs(totalBonus), rs(totalBonus * 12)]],
+    columnStyles: { 6: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' } },
+  });
+
+  doc.save(`Bonus_Sheet_${monthKey}.pdf`);
 }

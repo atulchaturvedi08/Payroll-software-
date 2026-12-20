@@ -90,34 +90,41 @@ export function computeEmployeePayroll(
         )
       : Number((fixedGross / 26).toFixed(2));
 
-  const earnedBasic = Math.round(
-    (employee.rateType === 'Daily' ? employee.basicRate : fixedBasic) * ratio
-  );
-  const earnedDa = Math.round(
-    (employee.rateType === 'Daily' ? employee.daRate : fixedDa) * ratio
-  );
-  const earnedHra = Math.round(
-    (employee.rateType === 'Daily' ? employee.hraRate : fixedHra) * ratio
-  );
-  const earnedConveyance = Math.round(
-    (employee.rateType === 'Daily' ? employee.conveyanceRate : fixedConveyance) *
-      ratio
-  );
-  const earnedOther = Math.round(
-    (employee.rateType === 'Daily'
-      ? employee.otherAllowanceRate
-      : fixedOther) * ratio
-  );
+  const hidden = new Set(headers?.hiddenHeads || []);
+  const isHidden = (k: Parameters<typeof hidden.has>[0]) => hidden.has(k);
+
+  const earnedBasic = isHidden('basic')
+    ? 0
+    : Math.round((employee.rateType === 'Daily' ? employee.basicRate : fixedBasic) * ratio);
+  const earnedDa = isHidden('da')
+    ? 0
+    : Math.round((employee.rateType === 'Daily' ? employee.daRate : fixedDa) * ratio);
+  const earnedHra = isHidden('hra')
+    ? 0
+    : Math.round((employee.rateType === 'Daily' ? employee.hraRate : fixedHra) * ratio);
+  const earnedConveyance = isHidden('conveyance')
+    ? 0
+    : Math.round(
+        (employee.rateType === 'Daily' ? employee.conveyanceRate : fixedConveyance) *
+          ratio
+      );
+  const earnedOther = isHidden('otherAllowance')
+    ? 0
+    : Math.round(
+        (employee.rateType === 'Daily'
+          ? employee.otherAllowanceRate
+          : fixedOther) * ratio
+      );
 
   // OT calculation based on fixed Basic+DA per hour (26 days * workingHoursPerDay)
   const workingHours = company.workingHoursPerDay || 8;
   const hourlyBase = (fixedBasic + fixedDa) / (26 * workingHours);
-  const otAmount = Math.round(
-    otHours * hourlyBase * (employee.statutory.overtimeMultiplier || 2)
-  );
+  const otAmount = isHidden('overtime')
+    ? 0
+    : Math.round(otHours * hourlyBase * (employee.statutory.overtimeMultiplier || 2));
 
-  const incentive = Math.round(Number(attendance.incentive) || 0);
-  const arrear = Math.round(Number(attendance.arrear) || 0);
+  const incentive = isHidden('incentive') ? 0 : Math.round(Number(attendance.incentive) || 0);
+  const arrear = isHidden('arrear') ? 0 : Math.round(Number(attendance.arrear) || 0);
 
   const customVals = attendance.customValues || {};
   const enabledCustomCols = (headers?.customColumns || []).filter((c) => c.enabled);
@@ -153,7 +160,7 @@ export function computeEmployeePayroll(
   let pfAdminCharges = 0;
   let pfEdliCharges = 0;
 
-  if (employee.statutory.pfMode !== 'exempt' && earnedBasicDa > 0) {
+  if (!isHidden('pf') && employee.statutory.pfMode !== 'exempt' && earnedBasicDa > 0) {
     epfWages =
       employee.statutory.pfMode === 'capped'
         ? Math.min(earnedBasicDa, pfCeiling)
@@ -183,12 +190,14 @@ export function computeEmployeePayroll(
   let esicEmployee = 0;
   let esicEmployer = 0;
 
-  if (employee.statutory.esicMode === 'actual') {
-    esicApplicable = grossWages > 0;
-    esicWages = grossWages;
-  } else if (employee.statutory.esicMode === 'capped') {
-    esicApplicable = fixedGross <= esicCeiling && grossWages > 0;
-    esicWages = esicApplicable ? grossWages : 0;
+  if (!isHidden('esic')) {
+    if (employee.statutory.esicMode === 'actual') {
+      esicApplicable = grossWages > 0;
+      esicWages = grossWages;
+    } else if (employee.statutory.esicMode === 'capped') {
+      esicApplicable = fixedGross <= esicCeiling && grossWages > 0;
+      esicWages = esicApplicable ? grossWages : 0;
+    }
   }
 
   if (esicApplicable) {
@@ -199,7 +208,7 @@ export function computeEmployeePayroll(
 
   // --- Haryana LWF Calculation ---
   const lwfCaps = getLwfCaps(company.lwfCapYear || '2026');
-  const lwfApplicable = Boolean(employee.statutory.lwfEnabled) && grossWages > 0;
+  const lwfApplicable = !isHidden('lwf') && Boolean(employee.statutory.lwfEnabled) && grossWages > 0;
   const lwfEmployee = lwfApplicable
     ? Math.min(lwfCaps.eeCap, Math.round(grossWages * lwfCaps.rate))
     : 0;
@@ -217,11 +226,13 @@ export function computeEmployeePayroll(
     : 0;
 
   // --- Other Deductions ---
-  const advance = Math.round(Number(attendance.advance) || 0);
-  const fine = Math.round(Number(attendance.fine) || 0);
-  const damageLoss = Math.round(Number(attendance.damageLoss) || 0);
-  const tds = Math.round(Number(attendance.tds) || 0);
-  const otherDeduction = Math.round(Number(attendance.otherDeduction) || 0);
+  const advance = isHidden('advance') ? 0 : Math.round(Number(attendance.advance) || 0);
+  const fine = isHidden('fine') ? 0 : Math.round(Number(attendance.fine) || 0);
+  const damageLoss = isHidden('damageLoss') ? 0 : Math.round(Number(attendance.damageLoss) || 0);
+  const tds = isHidden('tds') ? 0 : Math.round(Number(attendance.tds) || 0);
+  const otherDeduction = isHidden('otherDeduction')
+    ? 0
+    : Math.round(Number(attendance.otherDeduction) || 0);
 
   const totalDeductions =
     pfEmployee +

@@ -537,7 +537,7 @@ export const PayrollProvider: React.FC<PayrollProviderProps> = ({
   const resetPayrollHeaders = () => {
     updateState((prev) => ({
       ...prev,
-      payrollHeaders: { ...DEFAULT_PAYROLL_HEADERS, customColumns: [] },
+      payrollHeaders: { ...DEFAULT_PAYROLL_HEADERS, customColumns: [], hiddenHeads: [] },
     }));
     notify('Payroll headers reset to default.', 'info');
   };

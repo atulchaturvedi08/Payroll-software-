@@ -267,22 +267,43 @@ export const SalarySlipsView: React.FC = () => {
                           <tbody className="divide-y divide-slate-200 font-mono tabular-nums">
                             {(() => {
                               const h = state.payrollHeaders;
+                              const hidden = new Set(h.hiddenHeads || []);
                               const earnLines: [string, number][] = [
-                                [h.basic, row.earnedBasic],
-                                [h.da, row.earnedDa],
-                                [h.hra, row.earnedHra],
-                                [`${h.conveyance} + ${h.otherAllowance}`, row.earnedConveyance + row.earnedOther],
-                                [`${h.overtime} (${row.otHours}h)`, row.otAmount],
-                                [`${h.incentive} / ${h.arrear}`, row.incentive + row.arrear],
+                                ...(!hidden.has('basic') ? [[h.basic, row.earnedBasic] as [string, number]] : []),
+                                ...(!hidden.has('da') ? [[h.da, row.earnedDa] as [string, number]] : []),
+                                ...(!hidden.has('hra') ? [[h.hra, row.earnedHra] as [string, number]] : []),
+                                ...(!hidden.has('conveyance') || !hidden.has('otherAllowance')
+                                  ? [[
+                                      [!hidden.has('conveyance') ? h.conveyance : '', !hidden.has('otherAllowance') ? h.otherAllowance : ''].filter(Boolean).join(' + '),
+                                      row.earnedConveyance + row.earnedOther,
+                                    ] as [string, number]]
+                                  : []),
+                                ...(!hidden.has('overtime') ? [[`${h.overtime} (${row.otHours}h)`, row.otAmount] as [string, number]] : []),
+                                ...(!hidden.has('incentive') || !hidden.has('arrear')
+                                  ? [[
+                                      [!hidden.has('incentive') ? h.incentive : '', !hidden.has('arrear') ? h.arrear : ''].filter(Boolean).join(' / '),
+                                      row.incentive + row.arrear,
+                                    ] as [string, number]]
+                                  : []),
                                 ...row.customEarnings.map((ce): [string, number] => [ce.label, ce.amount]),
                               ];
                               const dedLines: [string, number][] = [
-                                [h.pf, row.pfEmployee],
-                                [h.esic, row.esicEmployee],
-                                [h.lwf, row.lwfEmployee],
-                                [h.advance, row.advance],
-                                [`${h.fine} / ${h.damageLoss}`, row.fine + row.damageLoss],
-                                [`${h.tds} / ${h.otherDeduction}`, row.tds + row.otherDeduction],
+                                ...(!hidden.has('pf') ? [[h.pf, row.pfEmployee] as [string, number]] : []),
+                                ...(!hidden.has('esic') ? [[h.esic, row.esicEmployee] as [string, number]] : []),
+                                ...(!hidden.has('lwf') ? [[h.lwf, row.lwfEmployee] as [string, number]] : []),
+                                ...(!hidden.has('advance') ? [[h.advance, row.advance] as [string, number]] : []),
+                                ...(!hidden.has('fine') || !hidden.has('damageLoss')
+                                  ? [[
+                                      [!hidden.has('fine') ? h.fine : '', !hidden.has('damageLoss') ? h.damageLoss : ''].filter(Boolean).join(' / '),
+                                      row.fine + row.damageLoss,
+                                    ] as [string, number]]
+                                  : []),
+                                ...(!hidden.has('tds') || !hidden.has('otherDeduction')
+                                  ? [[
+                                      [!hidden.has('tds') ? h.tds : '', !hidden.has('otherDeduction') ? h.otherDeduction : ''].filter(Boolean).join(' / '),
+                                      row.tds + row.otherDeduction,
+                                    ] as [string, number]]
+                                  : []),
                                 ...row.customDeductions.map((cd): [string, number] => [cd.label, cd.amount]),
                               ];
                               const maxLen = Math.max(earnLines.length, dedLines.length);

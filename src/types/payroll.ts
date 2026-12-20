@@ -34,6 +34,7 @@ export type NavRoute =
   | 'slips'
   | 'salary-sheet'
   | 'wages-sheet'
+  | 'btr-sheets'
   | 'pf-challan'
   | 'esic-challan'
   | 'lwf-challan'
@@ -42,6 +43,24 @@ export type NavRoute =
   | 'rate-summary'
   | 'invoice'
   | 'settings';
+
+export type PayrollStandardHeadKey =
+  | 'basic'
+  | 'da'
+  | 'hra'
+  | 'conveyance'
+  | 'otherAllowance'
+  | 'overtime'
+  | 'incentive'
+  | 'arrear'
+  | 'pf'
+  | 'esic'
+  | 'lwf'
+  | 'advance'
+  | 'fine'
+  | 'damageLoss'
+  | 'tds'
+  | 'otherDeduction';
 
 export interface CustomPayrollColumn {
   id: string;
@@ -68,6 +87,18 @@ export interface PayrollHeadersConfig {
   tds: string;
   otherDeduction: string;
   customColumns: CustomPayrollColumn[];
+  hiddenHeads?: PayrollStandardHeadKey[];
+}
+
+export type BtrBankFormat = 'generic' | 'hdfc' | 'icici' | 'sbi';
+
+export interface BtrExportOptions {
+  format: BtrBankFormat;
+  debitAccountNo: string;
+  paymentDate: string; // YYYY-MM-DD
+  narration: string;
+  skipZeroNet: boolean;
+  skipInvalidBank: boolean;
 }
 
 export interface PrincipalParty {

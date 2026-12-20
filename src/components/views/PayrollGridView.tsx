@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Banknote,
+  CalendarDays,
   CheckCheck,
   FileSpreadsheet,
   FileText,
@@ -13,6 +15,7 @@ import { exportSalarySheetExcel } from '../../utils/excelExport';
 import { PageHeader } from '../ui/PageHeader';
 import { BulkSalaryProcessModal } from '../modals/BulkSalaryProcessModal';
 import { PayrollHeadersModal } from '../modals/PayrollHeadersModal';
+import { AttendanceUploadModal } from '../modals/AttendanceUploadModal';
 
 export const PayrollGridView: React.FC = () => {
   const {
@@ -29,8 +32,11 @@ export const PayrollGridView: React.FC = () => {
   const [search, setSearch] = useState('');
   const [showBulkModal, setShowBulkModal] = useState(false);
   const [showHeadersModal, setShowHeadersModal] = useState(false);
+  const [showAttendanceModal, setShowAttendanceModal] = useState(false);
   const monthDays = getDaysInMonth(state.selectedMonth);
   const h = state.payrollHeaders;
+  const hidden = useMemo(() => new Set(h.hiddenHeads || []), [h.hiddenHeads]);
+  const showHead = (k: Parameters<typeof hidden.has>[0]) => !hidden.has(k);
   const customCols = useMemo(
     () => h.customColumns.filter((c) => c.enabled),
     [h.customColumns]
@@ -59,21 +65,35 @@ export const PayrollGridView: React.FC = () => {
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
               <SlidersHorizontal className="h-4 w-4 text-slate-500" />
-              Headers
+              Salary Heads
+            </button>
+            <button
+              onClick={() => setShowAttendanceModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <CalendarDays className="h-4 w-4 text-slate-500" />
+              Upload Attendance
             </button>
             <button
               onClick={() => setShowBulkModal(true)}
               className="inline-flex items-center gap-1.5 rounded-md border border-blue-900 bg-white px-3 py-2 text-xs font-semibold text-blue-900 hover:bg-blue-50"
             >
               <Upload className="h-4 w-4" />
-              Bulk Process (Excel)
+              Bulk Process
+            </button>
+            <button
+              onClick={() => setRoute('btr-sheets')}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+            >
+              <Banknote className="h-4 w-4 text-slate-500" />
+              BTR & Sheets
             </button>
             <button
               onClick={fillAllFullAttendance}
               className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
             >
               <CheckCheck className="h-4 w-4 text-slate-500" />
-              Mark All Full ({monthDays}d)
+              Mark Full ({monthDays}d)
             </button>
             <button
               onClick={() => setRoute('slips')}
@@ -130,11 +150,11 @@ export const PayrollGridView: React.FC = () => {
                   Employee
                 </th>
                 <th className="px-2 py-3 text-center whitespace-nowrap">Paid Days</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">OT Hrs</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">{h.incentive}</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">{h.advance}</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">{h.fine}</th>
-                <th className="px-2 py-3 text-center whitespace-nowrap">{h.damageLoss}</th>
+                {showHead('overtime') && <th className="px-2 py-3 text-center whitespace-nowrap">OT Hrs</th>}
+                {showHead('incentive') && <th className="px-2 py-3 text-center whitespace-nowrap">{h.incentive}</th>}
+                {showHead('advance') && <th className="px-2 py-3 text-center whitespace-nowrap">{h.advance}</th>}
+                {showHead('fine') && <th className="px-2 py-3 text-center whitespace-nowrap">{h.fine}</th>}
+                {showHead('damageLoss') && <th className="px-2 py-3 text-center whitespace-nowrap">{h.damageLoss}</th>}
                 {customCols.map((col) => (
                   <th
                     key={col.id}
@@ -146,9 +166,9 @@ export const PayrollGridView: React.FC = () => {
                   </th>
                 ))}
                 <th className="px-2 py-3 text-right whitespace-nowrap">Gross Wages</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">{h.pf}</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">{h.esic}</th>
-                <th className="px-2 py-3 text-right whitespace-nowrap">{h.lwf}</th>
+                {showHead('pf') && <th className="px-2 py-3 text-right whitespace-nowrap">{h.pf}</th>}
+                {showHead('esic') && <th className="px-2 py-3 text-right whitespace-nowrap">{h.esic}</th>}
+                {showHead('lwf') && <th className="px-2 py-3 text-right whitespace-nowrap">{h.lwf}</th>}
                 <th className="px-2 py-3 text-right whitespace-nowrap">Total Ded.</th>
                 <th className="px-3 py-3 text-right whitespace-nowrap">Net Payable</th>
               </tr>
@@ -177,72 +197,82 @@ export const PayrollGridView: React.FC = () => {
                       className="w-16 rounded border border-slate-300 px-1.5 py-1 text-center font-mono tabular-nums focus:border-blue-900 focus:outline-none"
                     />
                   </td>
-                  <td className="px-2 py-2 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      step="1"
-                      value={r.attendance.otHours}
-                      onChange={(e) =>
-                        updateAttendance(r.employee.id, {
-                          otHours: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-14 rounded border border-slate-300 px-1.5 py-1 text-center font-mono tabular-nums focus:border-blue-900 focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      value={r.attendance.incentive}
-                      onChange={(e) =>
-                        updateAttendance(r.employee.id, {
-                          incentive: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-18 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      value={r.attendance.advance}
-                      onChange={(e) =>
-                        updateAttendance(r.employee.id, {
-                          advance: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-18 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      value={r.attendance.fine}
-                      onChange={(e) =>
-                        updateAttendance(r.employee.id, {
-                          fine: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
-                    />
-                  </td>
-                  <td className="px-2 py-2 text-center">
-                    <input
-                      type="number"
-                      min={0}
-                      value={r.attendance.damageLoss}
-                      onChange={(e) =>
-                        updateAttendance(r.employee.id, {
-                          damageLoss: Math.max(0, Number(e.target.value) || 0),
-                        })
-                      }
-                      className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
-                    />
-                  </td>
+                  {showHead('overtime') && (
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        step="1"
+                        value={r.attendance.otHours}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            otHours: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-14 rounded border border-slate-300 px-1.5 py-1 text-center font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  )}
+                  {showHead('incentive') && (
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        value={r.attendance.incentive}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            incentive: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-18 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  )}
+                  {showHead('advance') && (
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        value={r.attendance.advance}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            advance: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-18 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  )}
+                  {showHead('fine') && (
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        value={r.attendance.fine}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            fine: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  )}
+                  {showHead('damageLoss') && (
+                    <td className="px-2 py-2 text-center">
+                      <input
+                        type="number"
+                        min={0}
+                        value={r.attendance.damageLoss}
+                        onChange={(e) =>
+                          updateAttendance(r.employee.id, {
+                            damageLoss: Math.max(0, Number(e.target.value) || 0),
+                          })
+                        }
+                        className="w-16 rounded border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums focus:border-blue-900 focus:outline-none"
+                      />
+                    </td>
+                  )}
                   {customCols.map((col) => (
                     <td key={col.id} className="px-2 py-2 text-center">
                       <input
@@ -263,15 +293,21 @@ export const PayrollGridView: React.FC = () => {
                   <td className="px-2 py-2 text-right font-mono font-semibold tabular-nums text-slate-900">
                     {formatINR(r.grossWages)}
                   </td>
-                  <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
-                    {formatINR(r.pfEmployee)}
-                  </td>
-                  <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
-                    {formatINR(r.esicEmployee)}
-                  </td>
-                  <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
-                    {formatINR(r.lwfEmployee)}
-                  </td>
+                  {showHead('pf') && (
+                    <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
+                      {formatINR(r.pfEmployee)}
+                    </td>
+                  )}
+                  {showHead('esic') && (
+                    <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
+                      {formatINR(r.esicEmployee)}
+                    </td>
+                  )}
+                  {showHead('lwf') && (
+                    <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-600">
+                      {formatINR(r.lwfEmployee)}
+                    </td>
+                  )}
                   <td className="px-2 py-2 text-right font-mono tabular-nums text-slate-700">
                     {formatINR(r.totalDeductions)}
                   </td>
@@ -289,21 +325,31 @@ export const PayrollGridView: React.FC = () => {
                 <td className="px-2 py-2.5 text-center font-mono tabular-nums">
                   {visibleRows.reduce((s, r) => s + r.paidDays, 0)}
                 </td>
-                <td className="px-2 py-2.5 text-center font-mono tabular-nums">
-                  {visibleRows.reduce((s, r) => s + r.otHours, 0)}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.incentive, 0))}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.advance, 0))}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.fine, 0))}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.damageLoss, 0))}
-                </td>
+                {showHead('overtime') && (
+                  <td className="px-2 py-2.5 text-center font-mono tabular-nums">
+                    {visibleRows.reduce((s, r) => s + r.otHours, 0)}
+                  </td>
+                )}
+                {showHead('incentive') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.incentive, 0))}
+                  </td>
+                )}
+                {showHead('advance') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.advance, 0))}
+                  </td>
+                )}
+                {showHead('fine') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.fine, 0))}
+                  </td>
+                )}
+                {showHead('damageLoss') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.damageLoss, 0))}
+                  </td>
+                )}
                 {customCols.map((col) => (
                   <td key={col.id} className="px-2 py-2.5 text-right font-mono tabular-nums">
                     {formatINR(
@@ -317,15 +363,21 @@ export const PayrollGridView: React.FC = () => {
                 <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                   {formatINR(visibleRows.reduce((s, r) => s + r.grossWages, 0))}
                 </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.pfEmployee, 0))}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.esicEmployee, 0))}
-                </td>
-                <td className="px-2 py-2.5 text-right font-mono tabular-nums">
-                  {formatINR(visibleRows.reduce((s, r) => s + r.lwfEmployee, 0))}
-                </td>
+                {showHead('pf') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.pfEmployee, 0))}
+                  </td>
+                )}
+                {showHead('esic') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.esicEmployee, 0))}
+                  </td>
+                )}
+                {showHead('lwf') && (
+                  <td className="px-2 py-2.5 text-right font-mono tabular-nums">
+                    {formatINR(visibleRows.reduce((s, r) => s + r.lwfEmployee, 0))}
+                  </td>
+                )}
                 <td className="px-2 py-2.5 text-right font-mono tabular-nums">
                   {formatINR(visibleRows.reduce((s, r) => s + r.totalDeductions, 0))}
                 </td>
@@ -340,6 +392,7 @@ export const PayrollGridView: React.FC = () => {
 
       {showBulkModal && <BulkSalaryProcessModal onClose={() => setShowBulkModal(false)} />}
       {showHeadersModal && <PayrollHeadersModal onClose={() => setShowHeadersModal(false)} />}
+      {showAttendanceModal && <AttendanceUploadModal onClose={() => setShowAttendanceModal(false)} />}
     </div>
   );
 };
