@@ -5,6 +5,7 @@ import {
   Search,
   Pencil,
   FileCheck2,
+  FolderDown,
   Trash2,
   RotateCcw,
   UserX,
@@ -13,6 +14,7 @@ import { usePayroll } from '../../context/PayrollContext';
 import type { Employee } from '../../types/payroll';
 import { formatDateIN, formatINR } from '../../utils/formatters';
 import { exportEmployeesExcel } from '../../utils/excelExport';
+import { exportCompletePersonalFilePdf } from '../../utils/personalFilePdf';
 import { PageHeader } from '../ui/PageHeader';
 import { BulkOnboardingModal } from '../modals/BulkOnboardingModal';
 import { EmployeeJoinStatusModal } from '../modals/EmployeeJoinStatusModal';
@@ -309,6 +311,17 @@ export const EmployeesView: React.FC = () => {
                               className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-blue-900"
                             >
                               <FileCheck2 className="h-4 w-4" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                const site = state.clients.find((c) => c.id === emp.clientSiteId);
+                                exportCompletePersonalFilePdf(emp, state.company, site);
+                                notify(`Downloaded Complete Personal File PDF for ${emp.name}.`);
+                              }}
+                              title="Download Complete Personal File (11-page PDF)"
+                              className="rounded p-1.5 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                            >
+                              <FolderDown className="h-4 w-4" />
                             </button>
                             <button
                               onClick={() => setConfirmDeleteId(emp.id)}

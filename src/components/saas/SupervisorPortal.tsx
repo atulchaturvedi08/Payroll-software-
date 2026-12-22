@@ -3,6 +3,7 @@ import {
   Building2,
   Factory,
   LogOut,
+  Presentation,
   RefreshCw,
   RotateCcw,
   Search,
@@ -15,6 +16,7 @@ import type { Employee, RateType, SkillCategory } from '../../types/payroll';
 import type { AuthUser } from '../../types/saas';
 import { apiFetch } from '../../utils/api';
 import { formatDateIN, formatINR } from '../../utils/formatters';
+import { exportWorkflowPresentationPdf } from '../../utils/workflowDeckPdf';
 import { EmployeeJoinStatusModal } from '../modals/EmployeeJoinStatusModal';
 
 interface SupervisorFactoryPayload {
@@ -198,6 +200,15 @@ export const SupervisorPortal: React.FC<SupervisorPortalProps> = ({ user, onLogo
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => exportWorkflowPresentationPdf({ preparedBy: data?.clientCompanyName })}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              title="Download Client & Supervisor Portal Guide (PPT PDF)"
+            >
+              <Presentation className="h-3.5 w-3.5 text-blue-900" />
+              <span className="hidden sm:inline">Guide (PPT)</span>
+            </button>
             <button
               type="button"
               onClick={loadFactory}

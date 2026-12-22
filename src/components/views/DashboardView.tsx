@@ -8,11 +8,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   ClipboardList,
+  Presentation,
 } from 'lucide-react';
 import { usePayroll } from '../../context/PayrollContext';
 import { formatDateIN, formatINR, getMonthLabel } from '../../utils/formatters';
 import { exportMasterWorkbookExcel } from '../../utils/excelExport';
 import { exportWagesSheetPdf } from '../../utils/pdfExport';
+import { exportWorkflowPresentationPdf } from '../../utils/workflowDeckPdf';
 import { computeInvoiceTotals } from '../../utils/payrollEngine';
 import { PageHeader } from '../ui/PageHeader';
 
@@ -60,6 +62,15 @@ export const DashboardView: React.FC = () => {
     notify(`Downloaded Wages Sheet PDF (${wagePages} pages, 8 employees/page).`);
   };
 
+  const handleWorkflowDeck = () => {
+    exportWorkflowPresentationPdf({
+      preparedBy: state.company.name,
+      contactEmail: state.company.email,
+      contactPhone: state.company.phone,
+    });
+    notify('Downloaded 10-slide Client & Supervisor Portal PPT (PDF).');
+  };
+
   return (
     <div>
       <PageHeader
@@ -67,6 +78,13 @@ export const DashboardView: React.FC = () => {
         meta={`${state.company.name} · ${getMonthLabel(state.selectedMonth)} · ${activeClient ? activeClient.name : 'All Client Sites'}`}
         actions={
           <>
+            <button
+              onClick={handleWorkflowDeck}
+              className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap"
+            >
+              <Presentation className="h-4 w-4 text-blue-900" />
+              Client & Sup. PPT
+            </button>
             <button
               onClick={handleWagesPdf}
               className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap"

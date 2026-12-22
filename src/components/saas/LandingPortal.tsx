@@ -9,6 +9,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Presentation,
   ShieldCheck,
   Upload,
   Users,
@@ -18,6 +19,7 @@ import { apiFetch, setAuthToken } from '../../utils/api';
 import { signInWithGoogle } from '../../lib/firebase';
 import { CLIENT_TYPES, type AuthUser, type ClientAccount, type ClientType, type PlanDef } from '../../types/saas';
 import { downloadTextFile, PYTHON_BACKEND_FILES } from '../../utils/pythonBackendExport';
+import { exportWorkflowPresentationPdf } from '../../utils/workflowDeckPdf';
 
 interface DemoAccount {
   role: string;
@@ -336,6 +338,14 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({ onAuthenticated })
                 <KeyRound className="h-4 w-4 text-blue-900" />
                 Sign In with Email OTP
               </button>
+              <button
+                type="button"
+                onClick={() => exportWorkflowPresentationPdf()}
+                className="inline-flex items-center gap-2 rounded-md border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+              >
+                <Presentation className="h-4 w-4 text-blue-900" />
+                Client & Sup. PPT (PDF)
+              </button>
             </div>
             <div className="mt-8 grid max-w-xl grid-cols-3 gap-6 border-t border-slate-200 pt-6">
               <div>
@@ -343,12 +353,12 @@ export const LandingPortal: React.FC<LandingPortalProps> = ({ onAuthenticated })
                 <div className="text-xs text-slate-500">Salary Slips layout</div>
               </div>
               <div>
-                <div className="font-mono text-xl font-bold tabular-nums text-slate-900">18 Forms</div>
-                <div className="text-xs text-slate-500">CLRA & Ease 2017</div>
+                <div className="font-mono text-xl font-bold tabular-nums text-slate-900">59 Forms</div>
+                <div className="text-xs text-slate-500">HR, UP, RJ & Central</div>
               </div>
               <div>
-                <div className="font-mono text-xl font-bold tabular-nums text-slate-900">3 Portals</div>
-                <div className="text-xs text-slate-500">Admin, Client & Ops</div>
+                <div className="font-mono text-xl font-bold tabular-nums text-slate-900">4 Portals</div>
+                <div className="text-xs text-slate-500">Admin, Client, Sup. & Ops</div>
               </div>
             </div>
           </div>

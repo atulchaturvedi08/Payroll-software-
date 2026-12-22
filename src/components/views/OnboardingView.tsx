@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   UserPlus,
   FileDown,
+  FolderDown,
   Printer,
   CheckCircle2,
   Clock,
@@ -27,6 +28,7 @@ import {
   validateUAN,
 } from '../../utils/formatters';
 import { exportOnboardingDocPdf } from '../../utils/pdfExport';
+import { exportCompletePersonalFilePdf } from '../../utils/personalFilePdf';
 import { PageHeader } from '../ui/PageHeader';
 
 const DOC_KEYS: DocumentKey[] = [
@@ -877,6 +879,15 @@ export const OnboardingView: React.FC = () => {
             {docEmployee && activeDoc && (
               <div className="space-y-4">
                 <div className="no-print flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    onClick={() => {
+                      exportCompletePersonalFilePdf(docEmployee, state.company, docClient);
+                      notify(`Downloaded 11-page Complete Personal File PDF for ${docEmployee.name}.`);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                  >
+                    <FolderDown className="h-4 w-4" /> Complete Personal File (PDF)
+                  </button>
                   <button
                     onClick={() => {
                       exportOnboardingDocPdf(
